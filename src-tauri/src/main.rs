@@ -298,6 +298,15 @@ async fn download_action(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     if video::is_id(&id) {
+        if action == "resume" {
+            let quality = state
+                .storage
+                .lock()
+                .map_err(|e| e.to_string())?
+                .settings()?
+                .video_quality;
+            state.video_downloads.retry_video_quality(&id, quality)?;
+        }
         return state.video_downloads.action(&id, &action);
     }
     if id.starts_with("bt2:") {

@@ -319,3 +319,10 @@ export function isCurrentlyAvailable(t: Torrent, now = Date.now()): boolean {
     now - checked < 5 * 60_000
   );
 }
+
+/** Classify clipboard input only; native validation still checks every line. */
+export function isDownloadInput(text: string): boolean {
+  return text
+    .split(/\r?\n/)
+    .some((line) => /^(ed2k:\/\/|magnet:|https:\/\/)/i.test(line.trim()));
+}

@@ -121,7 +121,8 @@ impl Downloads {
             video,
             #[cfg(test)]
             worker_override: Mutex::new(None),
-            runtime: data,
+            runtime,
+            data,
             records: Mutex::new(records),
             jobs: Mutex::new(BTreeMap::new()),
             control: Mutex::new(()),
@@ -467,6 +468,22 @@ impl Downloads {
         });
         Ok(())
     }
+    pub fn retry_video_quality(&self, id: &str, quality: u32) -> Result<(), String> {
+        if !self.video || !matches!(quality, 0 | 360 | 480 | 720 | 1080 | 1440 | 2160) {
+            return Err("Calidad de vídeo inválida".into());
+        }
+        let _guard = self.control.lock().unwrap();
+        let mut records = self.records.lock().unwrap();
+        let entry = records.get_mut(id).ok_or("Descarga no encontrada")?;
+        // Normal paused transfers keep their original choice. Retrying an
+        // error uses current Settings, allowing quality-limit failures to recover.
+        if entry.row.state != "error" {
+            return Ok(());
+        }
+        entry.quality = quality;
+        drop(records);
+        self.save()
+    }
     pub fn action(self: &Arc<Self>, id: &str, action: &str) -> Result<(), String> {
         let _guard = self.control.lock().unwrap();
         if !matches!(action, "pause" | "cancel" | "resume") {
@@ -623,6 +640,9 @@ mod tests {
             &worker,
             r#"import sys,json,time,pathlib
 config=json.loads(sys.stdin.readline())
+if config['quality']==360:
+ print(json.dumps({'kind':'error','error':'quality limit'}),flush=True);sys.exit(1)
+print(json.dumps({'kind':'metadata','files':[],'name':'quality-'+str(config['quality'])}),flush=True)
 print(json.dumps({'kind':'progress','state':'downloading','total':1}),flush=True)
 while not (pathlib.Path(config['folder'])/'release').exists(): time.sleep(.05)
 print(json.dumps({'kind':'completed'}),flush=True)
@@ -682,6 +702,7 @@ print(json.dumps({'kind':'completed'}),flush=True)
                 .state,
             "paused"
         );
+        downloads.retry_video_quality(&paused, 720).unwrap();
         downloads.action(&paused, "resume").unwrap();
         let until = std::time::Instant::now() + Duration::from_secs(10);
         while downloads.list().iter().any(|r| r.state != "completed")
@@ -690,6 +711,76 @@ print(json.dumps({'kind':'completed'}),flush=True)
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(downloads.list().iter().all(|r| r.state == "completed"));
+        assert_eq!(
+            downloads
+                .list()
+                .iter()
+                .find(|r| r.id == paused)
+                .unwrap()
+                .name,
+            "quality-1080"
+        );
+        let retry = downloads
+            .add_quality(
+                "https://instagram.com/p/retry000001/".into(),
+                "retry".into(),
+                temp.path().to_path_buf(),
+                360,
+            )
+            .unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while downloads
+            .list()
+            .iter()
+            .find(|r| r.id == retry)
+            .unwrap()
+            .state
+            != "error"
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(
+            downloads
+                .list()
+                .iter()
+                .find(|r| r.id == retry)
+                .unwrap()
+                .state,
+            "error"
+        );
+        downloads.retry_video_quality(&retry, 1080).unwrap();
+        downloads.action(&retry, "resume").unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while downloads
+            .list()
+            .iter()
+            .find(|r| r.id == retry)
+            .unwrap()
+            .state
+            != "completed"
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(
+            downloads
+                .list()
+                .iter()
+                .find(|r| r.id == retry)
+                .unwrap()
+                .state,
+            "completed"
+        );
+        assert_eq!(
+            downloads
+                .list()
+                .iter()
+                .find(|r| r.id == retry)
+                .unwrap()
+                .name,
+            "quality-1080"
+        );
         downloads.shutdown();
     }
     #[test]

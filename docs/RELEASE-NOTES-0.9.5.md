@@ -17,3 +17,5 @@ An owner-supplied public Reel was downloaded and validated with the real worker 
 The pinned downloader is yt-dlp 2026.12.12 with yt-dlp-ejs 0.9.0 and certifi 2026.11.20, verified against official wheel hashes. The former picomatch advisory was withdrawn upstream; its expired exception is removed. Full npm, Rust and bundled Python checks remain enforced.
 
 Windows is primary; Linux/macOS remain experimental. Update signatures are separate from publisher Authenticode/Apple Developer ID certification, which is not configured.
+
+Current Rust dependency advisories are addressed with official cookie 0.18.3, curve25519-dalek 5.1.0, serde_json 1.0.157 and url 2.5.9 releases; yanked serde/pin-project-lite releases are replaced.

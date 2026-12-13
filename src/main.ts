@@ -2,6 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   bytes,
+  isDownloadInput,
   defaults,
   mergeSearchResults,
   rank,
@@ -537,7 +538,7 @@ async function search(query: string) {
   query = query.trim();
   if (!query) return;
   showView("search");
-  if (/^(ed2k:\/\/|magnet:|https:\/\/)/i.test(query)) {
+  if (isDownloadInput(query)) {
     await downloader.addLinks(query);
     return;
   }
