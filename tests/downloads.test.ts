@@ -232,3 +232,61 @@ it("does not queue a torrent when the destination chooser is cancelled", async (
   ).toBe(false);
   vi.restoreAllMocks();
 });
+
+it("imports mixed link lists and torrents with one saved destination and labels Instagram transfers", async () => {
+  vi.spyOn(window, "setInterval").mockReturnValue(0);
+  document.body.innerHTML =
+    '<nav><button id="nav-search"></button></nav><div class="workspace"><main id="search-view"><form id="search-form"><textarea id="query"></textarea><button id="search-button"></button></form></main></div>';
+  api.invoke.mockReset();
+  const mixed = [
+    { uri: "https://www.youtube.com/watch?v=abcdefgh_-1", name: "YouTube" },
+    { uri: "https://www.instagram.com/p/IGdemo_-123/", name: "Instagram" },
+    { uri: "magnet:?xt=urn:btih:" + "a".repeat(40), name: "Torrent" },
+    {
+      uri: "ed2k://|file|sample.bin|123|" + "b".repeat(32) + "|/",
+      name: "sample.bin",
+    },
+  ];
+  const text = mixed.map((l) => l.uri).join("\n");
+  api.invoke.mockImplementation(async (command: string) => {
+    if (command === "get_settings")
+      return { ...defaults, download_folder: "C:/Downloads/magnetron" };
+    if (command === "read_download_link_file") return text;
+    if (command === "parse_download_links") return mixed;
+    if (command === "list_downloads")
+      return [
+        {
+          id: "instagram:IGdemo_-123",
+          name: "Reel.mp4",
+          folder: "C:/Downloads/magnetron",
+          state: "queued",
+          total_bytes: 0,
+          completed_bytes: 0,
+          download_speed: 0,
+          upload_speed: 0,
+          error: null,
+        },
+      ];
+    if (command === "take_download_links") return [];
+    return "added";
+  });
+  const manager = setupDownloads(vi.fn());
+  await manager.addFiles(["C:/mixed.txt", "C:/local.torrent"]);
+  for (const link of mixed)
+    expect(api.invoke).toHaveBeenCalledWith("add_download", {
+      ...link,
+      folder: "C:/Downloads/magnetron",
+    });
+  expect(api.invoke).toHaveBeenCalledWith("add_torrent_file", {
+    path: "C:/local.torrent",
+    folder: "C:/Downloads/magnetron",
+  });
+  expect(
+    api.invoke.mock.calls.some(([cmd]) => cmd === "choose_download_folder"),
+  ).toBe(false);
+  await vi.waitFor(() =>
+    expect(document.querySelector("tbody")!.textContent).toContain("Instagram"),
+  );
+  expect(document.querySelector("tbody")!.textContent).toContain("En cola");
+  vi.restoreAllMocks();
+});

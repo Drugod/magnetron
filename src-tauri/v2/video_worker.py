@@ -1,4 +1,4 @@
-"""Single public YouTube video download; private pinned tools, JSON-only stdio."""
+"""Single public YouTube/Instagram video download; private pinned tools, JSON-only stdio."""
 import hashlib,json,os,pathlib,re,shutil,subprocess,sys,threading,time,urllib.parse,unicodedata
 STOP=threading.Event()
 LOCK=threading.Lock()
@@ -8,13 +8,43 @@ NEXT=0.0
 def emit(kind,**fields):
     print(json.dumps(dict(kind=kind,**fields),ensure_ascii=True),flush=True)
 
+class IndividualVideoRequired(ValueError): pass
+
+def is_instagram(identifier):
+    return len(identifier)>11 and identifier.startswith('instagram--')
+
 def canonical(value):
+    if not isinstance(value,str) or len(value)>16384 or any(ord(c)<32 or ord(c)==127 for c in value):
+        raise ValueError('Invalid video URL')
     u=urllib.parse.urlsplit(value)
+    if u.scheme=='https' and u.netloc in ('instagram.com','www.instagram.com'):
+        match=re.fullmatch(r'/(?:(?!share/|\.{1,2}/)[A-Za-z0-9_.]{1,30}/)?(?:p|reels?|tv)/([A-Za-z0-9_-]{1,64})/?',u.path)
+        if not match:raise ValueError('Invalid individual Instagram URL')
+        code=match[1]
+        return 'https://www.instagram.com/p/'+code+'/', 'instagram--'+code
     ids=urllib.parse.parse_qs(u.query).get('v',[])
     if (u.scheme!='https' or u.netloc!='www.youtube.com' or u.path!='/watch'
         or len(ids)!=1 or not re.fullmatch(r'[A-Za-z0-9_-]{11}',ids[0])):
-        raise ValueError('Invalid individual YouTube URL')
+        raise ValueError('Invalid individual video URL')
     return 'https://www.youtube.com/watch?v='+ids[0],ids[0]
+
+def validate_info(info,identifier):
+    if not isinstance(info,dict) or info.get('_type','video') not in ('video',None) or info.get('entries') is not None:
+        raise IndividualVideoRequired('An individual video is required')
+    code=identifier.removeprefix('instagram--') if is_instagram(identifier) else identifier
+    if info.get('id')!=code:
+        raise ValueError('Video identity mismatch')
+
+def public_error(uri,error):
+    try:provider='Instagram' if is_instagram(canonical(uri)[1]) else 'YouTube'
+    except (ValueError,TypeError):provider='Vídeo'
+    if 'requested format is not available' in str(error).lower():
+        return 'No hay una versión disponible con la calidad elegida. Elige una calidad superior o Mejor disponible.'
+    if provider=='Instagram':
+        if isinstance(error,IndividualVideoRequired):
+            return 'Instagram: pega un enlace a un vídeo individual; las publicaciones con varios elementos no se descargan.'
+        return 'Instagram: no se pudo descargar. El contenido puede ser privado, no contener vídeo o requerir inicio de sesión.'
+    return provider+': no se pudo completar la descarga. Comprueba la conexión e intenta reanudar.'
 
 def limited(_self,start,now,count):
     # One aggregate limiter, including separate audio/video and fragments.
@@ -125,9 +155,10 @@ def publish(source,destination,identifier,journal=None):
         if journal is not None:journal.unlink(missing_ok=True)
 
 def main():
-    global RATE
+    global RATE,REQUEST_URI
     request=json.loads(sys.stdin.readline(65537))
-    uri,identifier=canonical(request['uri'])
+    REQUEST_URI=request.get('uri','')
+    uri,identifier=canonical(REQUEST_URI)
     quality=int(request.get('quality',1080))
     if quality not in (0,360,480,720,1080,1440,2160):raise ValueError('Invalid video quality')
     selected=pathlib.Path(request['folder'])
@@ -167,8 +198,9 @@ def main():
         emit('progress',state='downloading',completed=int(data.get('downloaded_bytes') or 0),total=int(data.get('total_bytes') or data.get('total_bytes_estimate') or 0),down=int(data.get('speed') or 0),up=0)
     height='' if quality==0 else f'[height<={quality}]'
     options={
-      'format':f'bestvideo{height}+bestaudio/best{height}',
-      'allowed_extractors':['youtube'],
+      'format':f'bestvideo{height}+bestaudio/best{height}/bestvideo{height}',
+      'allowed_extractors':['^Instagram$' if is_instagram(identifier) else '^Youtube$'],
+      'cookiefile':None,'cookiesfrombrowser':None,'usenetrc':False,'plugin_dirs':[],'enable_file_urls':False,
       'outtmpl':str(stage/'payload.%(ext)s'), 'noplaylist':True,
       'quiet':True,'no_warnings':True,'logger':Logger(),
       'progress_hooks':[progress], 'continuedl':True,'overwrites':False,
@@ -180,8 +212,13 @@ def main():
       'match_filter':lambda info,**_: 'Live streams are not supported' if info.get('is_live') else None,
     }
     with YoutubeDL(options) as ydl:
-        info=ydl.extract_info(uri,download=True)
-        if not info or info.get('_type') in ('playlist','multi_video') or info.get('id')!=identifier:raise ValueError('An individual video is required')
+        # Inspect the original extraction before any media download: never
+        # expand a carousel/profile into the single transfer's payload path.
+        info=ydl.extract_info(uri,download=False,process=False)
+        validate_info(info,identifier)
+        if STOP.is_set():raise InterruptedError('Download stopped')
+        info=ydl.process_ie_result(info,download=True)
+        validate_info(info,identifier)
         source=pathlib.Path(info.get('filepath') or ydl.prepare_filename(info)).resolve(strict=True)
     if source.parent!=stage or source.is_symlink() or source.suffix not in ('.mkv','.mp4','.webm','.3gp','.flv'):
         raise ValueError('Invalid video output')
@@ -190,9 +227,9 @@ def main():
     result=subprocess.run([str(probe),'-v','error','-show_entries','stream=codec_type','-of','json',str(source)],capture_output=True,timeout=30,check=True)
     streams=json.loads(result.stdout)['streams']
     if not any(s.get('codec_type')=='video' for s in streams):raise ValueError('The downloaded file has no video stream')
-    title=str(info.get('title') or 'YouTube')
+    title=str(info.get('title') or ('Instagram' if is_instagram(identifier) else 'YouTube'))
     title=''.join(c for c in title if unicodedata.category(c) not in ('Cc','Cf','Cs'))
-    safe=re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]','_',title).strip(' .').encode('utf-8')[:180].decode('utf-8','ignore').rstrip(' .') or 'YouTube'
+    safe=re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]','_',title).strip(' .').encode('utf-8')[:min(180,220-len(identifier))].decode('utf-8','ignore').rstrip(' .') or ('Instagram' if is_instagram(identifier) else 'YouTube')
     name=f'{safe} [{identifier}]{source.suffix}'
     emit('metadata',name=name,files=[name],total=source.stat().st_size)
     publish(source,folder/name,identifier,stage/'publish.json')
@@ -210,5 +247,5 @@ if __name__=='__main__':
     try:main()
     except BaseException as error:
         # Do not expose signed media URLs, cookies, query parameters or remote HTML.
-        emit('error',error='YouTube: no se pudo completar la descarga. Comprueba la conexión e intenta reanudar.')
+        emit('error',error=public_error(globals().get('REQUEST_URI',''),error))
         sys.exit(1)

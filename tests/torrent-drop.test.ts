@@ -41,6 +41,18 @@ it("accepts drops only on the visible search bar, handles display scaling and cl
   handle({ type: "over", position: inside });
   handle({ type: "leave" });
   expect(bar.classList.contains("torrent-drop-target")).toBe(false);
+  handle({ type: "enter", paths: ["C:/mixed.txt"], position: inside });
+  expect(bar.classList.contains("torrent-drop-target")).toBe(true);
+  handle({
+    type: "drop",
+    paths: ["C:/mixed.txt", "C:/mixed.list", "C:/a.torrent"],
+    position: inside,
+  });
+  expect(add).toHaveBeenLastCalledWith([
+    "C:/mixed.txt",
+    "C:/mixed.list",
+    "C:/a.torrent",
+  ]);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

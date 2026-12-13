@@ -25,6 +25,43 @@ let appearance: Appearance = ["light", "dark"].includes(
 export const getLanguage = () => language;
 export const locale = () => (language === "en" ? "en-GB" : "es-ES");
 const pairs: Record<string, string> = {
+  "Pega al menos un enlace de descarga": "Paste at least one download link",
+  "Importar torrents o lista de enlaces": "Import torrents or a link list",
+  "Arrastra archivos .torrent o listas .txt para descargarlos":
+    "Drop .torrent files or .txt link lists here to download them",
+  "Elige una lista de enlaces .txt o .list": "Choose a .txt or .list link list",
+  "No se pudo leer la lista de enlaces": "Could not read the link list",
+  "Elige un archivo de texto": "Choose a text file",
+  "La lista está vacía o supera 1 MB": "The list is empty or exceeds 1 MB",
+  "La lista debe ser texto UTF-8 o UTF-16":
+    "The list must be UTF-8 or UTF-16 text",
+  "Importa como máximo 100 archivos a la vez":
+    "Import up to 100 files at a time",
+  "Elige archivos .torrent o listas .txt o .list":
+    "Choose .torrent files or .txt or .list link lists",
+  "En cola": "Queued",
+  "No hay una versión disponible con la calidad elegida. Elige una calidad superior o Mejor disponible.":
+    "No version is available at the selected quality. Choose a higher quality or Best available.",
+
+  "Instagram: no se pudo descargar. El contenido puede ser privado, no contener vídeo o requerir inicio de sesión.":
+    "Instagram: download unavailable. The content may be private, contain no video or require sign-in.",
+  "Instagram: pega un enlace a un vídeo individual; las publicaciones con varios elementos no se descargan.":
+    "Instagram: paste a link to an individual video; posts with multiple items are not downloaded.",
+  "Pega un enlace a un Reel o vídeo individual de Instagram":
+    "Paste a link to an individual Instagram Reel or video",
+  "Enlace Instagram inválido": "Invalid Instagram link",
+  "Pega un enlace individual de YouTube o Instagram":
+    "Paste an individual YouTube or Instagram video link",
+  "Enlace de vídeo inválido": "Invalid video link",
+  "El vídeo requiere un enlace HTTPS sin credenciales":
+    "The video requires an HTTPS link without credentials",
+  "Vídeo: no se pudo completar la descarga. Comprueba la conexión e intenta reanudar.":
+    "Video: download unavailable or interrupted. Check the connection and try resuming.",
+  "Vídeos: se ha recuperado la última copia válida de la cola. Los archivos descargados se conservan.":
+    "Videos: the last valid queue checkpoint was recovered. Downloaded files are preserved.",
+  "Vídeos: no se pudo recuperar la cola. Se ha conservado una copia de los datos dañados y no se han borrado archivos descargados.":
+    "Videos: the queue could not be recovered. A copy of the damaged data was preserved and downloaded files were not deleted.",
+
   "La versión preparada ha cambiado. Vuelve a confirmar la actualización.":
     "The prepared version has changed. Please confirm the update again.",
   "Hay una nueva versión de MAGNETRON:":
@@ -58,18 +95,18 @@ const pairs: Record<string, string> = {
   "Falta el instalador integrado de actualizaciones":
     "The bundled update installer is missing",
 
-  "Descargas BitTorrent, eD2k y YouTube":
-    "BitTorrent, eD2k and YouTube downloads",
+  "Descargas BitTorrent, eD2k, YouTube e Instagram":
+    "BitTorrent, eD2k, YouTube and Instagram downloads",
   "YouTube: no se pudo completar la descarga. Comprueba la conexión e intenta reanudar.":
     "YouTube: download unavailable or interrupted. Check the connection and try resuming.",
   "Las actualizaciones se comprueban automáticamente.":
     "Updates are checked automatically.",
-  "Calidad de YouTube": "YouTube quality",
+  "Calidad de vídeo": "Video quality",
   "Mejor disponible": "Best available",
   "Se descargará hasta la calidad elegida, según lo disponible en el vídeo.":
     "Downloads up to the selected quality, depending on what the video offers.",
-  "Pega enlaces eD2k, magnet o YouTube, uno por línea":
-    "Paste eD2k, magnet or YouTube links, one per line",
+  "Pega enlaces eD2k, magnet, YouTube o Instagram, uno por línea":
+    "Paste eD2k, magnet, YouTube or Instagram links, one per line",
   "YouTube: se ha recuperado la última copia válida de la cola. Los archivos descargados se conservan.":
     "YouTube: the last valid queue checkpoint was recovered. Downloaded files are preserved.",
   "YouTube: no se pudo recuperar la cola. Se ha conservado una copia de los datos dañados y no se han borrado archivos descargados.":

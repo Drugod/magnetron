@@ -16,6 +16,7 @@ export interface Download {
 }
 const labels: Record<string, string> = {
   resolving: "Buscando fuentes",
+  queued: "En cola",
   checking: "Comprobando",
   downloading: "Descargando",
   waiting: "Esperando fuentes o turno",
@@ -58,7 +59,7 @@ export function setupDownloads(notify: (s: string) => void) {
     .querySelector(".workspace")!
     .insertAdjacentHTML(
       "beforeend",
-      `<main id="downloads-view" class="downloads-view" hidden><div class="downloads-heading"><h1>Descargas</h1><span id="downloads-summary" class="muted"></span></div><div class="downloads-table-wrap"><table class="downloads-table"><caption class="sr-only">Descargas BitTorrent, eD2k y YouTube</caption><thead><tr><th scope="col">Nombre</th><th scope="col">Red</th><th scope="col">Tamaño</th><th scope="col">Progreso</th><th scope="col">Estado</th><th scope="col">↓ Bajada</th><th scope="col">↑ Subida</th><th scope="col">Tiempo restante</th><th scope="col">Acciones</th></tr></thead><tbody id="downloads-list"></tbody></table></div><p id="downloads-feedback" role="status"></p><p class="muted downloads-note">Los archivos se guardan en la carpeta elegida. Durante la descarga se intercambian piezas. Al completar se liberan los archivos; cancelar conserva los parciales.</p></main>`,
+      `<main id="downloads-view" class="downloads-view" hidden><div class="downloads-heading"><h1>Descargas</h1><span id="downloads-summary" class="muted"></span></div><div class="downloads-table-wrap"><table class="downloads-table"><caption class="sr-only">Descargas BitTorrent, eD2k, YouTube e Instagram</caption><thead><tr><th scope="col">Nombre</th><th scope="col">Red</th><th scope="col">Tamaño</th><th scope="col">Progreso</th><th scope="col">Estado</th><th scope="col">↓ Bajada</th><th scope="col">↑ Subida</th><th scope="col">Tiempo restante</th><th scope="col">Acciones</th></tr></thead><tbody id="downloads-list"></tbody></table></div><p id="downloads-feedback" role="status"></p><p class="muted downloads-note">Los archivos se guardan en la carpeta elegida. Durante la descarga se intercambian piezas. Al completar se liberan los archivos; cancelar conserva los parciales.</p></main>`,
     );
   const panel = document.querySelector<HTMLElement>("#downloads-view")!,
     body = document.querySelector<HTMLTableSectionElement>("#downloads-list")!,
@@ -225,13 +226,15 @@ export function setupDownloads(notify: (s: string) => void) {
           }
         };
         c[0].title = d.folder;
-        c[1].textContent = d.id.startsWith("youtube:")
-          ? "YouTube"
-          : d.id.startsWith("ed2k:")
-            ? "eD2k"
-            : d.id.startsWith("bt2:")
-              ? "BitTorrent v2"
-              : "BitTorrent";
+        c[1].textContent = d.id.startsWith("instagram:")
+          ? "Instagram"
+          : d.id.startsWith("youtube:")
+            ? "YouTube"
+            : d.id.startsWith("ed2k:")
+              ? "eD2k"
+              : d.id.startsWith("bt2:")
+                ? "BitTorrent v2"
+                : "BitTorrent";
         c[2].textContent = d.total_bytes ? bytes(d.total_bytes) : "—";
         if (d.total_bytes) {
           r.progress.value = Math.min(1, d.completed_bytes / d.total_bytes);
@@ -438,10 +441,31 @@ export function setupDownloads(notify: (s: string) => void) {
       .then(drain)
       .catch((e) => notify(String(e)));
   }
+  async function addFiles(paths: string[]) {
+    const unique = [...new Set(paths)];
+    if (unique.length > 100) {
+      notify("Importa como máximo 100 archivos a la vez");
+      return;
+    }
+    for (const path of unique) {
+      try {
+        if (/\.torrent$/i.test(path)) await addTorrentFiles([path]);
+        else if (/\.(txt|list)$/i.test(path)) {
+          const text = await invoke<string>("read_download_link_file", {
+            path,
+          });
+          await addLinks(text);
+        } else notify("Elige archivos .torrent o listas .txt o .list");
+      } catch (error) {
+        notify(translate(String(error)));
+      }
+    }
+  }
   return {
     show,
     addLinks,
     addTorrentFiles,
+    addFiles,
     async download(t: Torrent) {
       if (!isTauri()) return notify("Disponible en MAGNETRON de escritorio");
       const current = await invoke<Download[]>("list_downloads");

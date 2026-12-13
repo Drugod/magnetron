@@ -68,30 +68,56 @@ class VideoSafety(unittest.TestCase):
             # Exercise the actual worker pipeline with a controlled extractor;
             # muxing, probing, destination publication and JSON events remain real.
             stage=root/'stage';stage.mkdir();dest=root/'downloads';dest.mkdir()
-            request={'uri':'https://www.youtube.com/watch?v=abcdefgh_-1','folder':str(dest.resolve()),'staging':str(stage.resolve()),'quality':720}
-            class Extractor:
-                def __init__(self,options):self.options=options
-                def __enter__(self):return self
-                def __exit__(self,*args):pass
-                def extract_info(self,uri,download):
-                    self.asserted_uri=uri
-                    assert '[height<=720]' in self.options['format']
-                    assert self.options['noplaylist'] and not self.options['remote_components']
-                    for hook in self.options['progress_hooks']:
-                        hook({'status':'downloading','info_dict':{'title':'Safe / video title'},'downloaded_bytes':1,'total_bytes':output.stat().st_size})
-                    final=stage/'payload.mkv';shutil.copyfile(output,final)
-                    return {'id':'abcdefgh_-1','title':'Safe / video title','filepath':str(final)}
-            events=io.StringIO()
-            m.STOP.clear()
-            with patch.object(m,'__file__',str(runtime/'video_worker.py')),patch.object(m,'commands',lambda:None),patch.object(m.sys,'stdin',io.StringIO(json.dumps(request)+'\n')),patch.object(yt_dlp,'YoutubeDL',Extractor),contextlib.redirect_stdout(events):
-                m.main()
-            messages=[json.loads(line) for line in events.getvalue().splitlines()]
-            self.assertEqual(messages[-1]['kind'],'completed')
-            metadata_events=[event for event in messages if event['kind']=='metadata']
-            self.assertEqual(metadata_events[0]['name'],'Safe / video title')
-            self.assertEqual(metadata_events[0]['files'],[])
-            metadata=metadata_events[-1]
-            self.assertEqual(len(list(dest.iterdir())),1)
-            self.assertEqual((dest/metadata['files'][0]).read_bytes(),output.read_bytes())
-            self.assertFalse((stage/'payload.mkv').exists(),'Completed videos must not retain a duplicate payload')
+            for provider,uri,identifier in [
+                ('youtube','https://www.youtube.com/watch?v=abcdefgh_-1','abcdefgh_-1'),
+                ('instagram','https://www.instagram.com/p/IGdemo_-123/','IGdemo_-123')]:
+                with self.subTest(provider=provider):
+                    current_stage=stage/provider;current_stage.mkdir()
+                    current_dest=dest/provider;current_dest.mkdir()
+                    request={'uri':uri,'folder':str(current_dest.resolve()),'staging':str(current_stage.resolve()),'quality':720}
+                    class Extractor:
+                        def __init__(self,options):self.options=options
+                        def __enter__(self):return self
+                        def __exit__(self,*args):pass
+                        def extract_info(self,uri,download,process):
+                            assert not download and not process
+                            assert '[height<=720]' in self.options['format']
+                            assert self.options['noplaylist'] and not self.options['remote_components']
+                            assert self.options['allowed_extractors']==['^Instagram$' if provider=='instagram' else '^Youtube$']
+                            assert self.options['cookiefile'] is None and self.options['cookiesfrombrowser'] is None
+                            assert not self.options['usenetrc'] and not self.options['plugin_dirs']
+                            return {'id':identifier,'title':'Safe / video title'}
+                        def process_ie_result(self,info,download):
+                            assert download and info['id']==identifier
+                            for hook in self.options['progress_hooks']:
+                                hook({'status':'downloading','info_dict':info,'downloaded_bytes':1,'total_bytes':output.stat().st_size})
+                            final=current_stage/'payload.mkv';shutil.copyfile(output,final)
+                            return {**info,'filepath':str(final)}
+                    events=io.StringIO();m.STOP.clear()
+                    with patch.object(m,'__file__',str(runtime/'video_worker.py')),patch.object(m,'commands',lambda:None),patch.object(m.sys,'stdin',io.StringIO(json.dumps(request)+'\n')),patch.object(yt_dlp,'YoutubeDL',Extractor),contextlib.redirect_stdout(events):
+                        m.main()
+                    messages=[json.loads(line) for line in events.getvalue().splitlines()]
+                    self.assertEqual(messages[-1]['kind'],'completed')
+                    metadata_events=[event for event in messages if event['kind']=='metadata']
+                    self.assertEqual(metadata_events[0]['name'],'Safe / video title')
+                    self.assertEqual(metadata_events[0]['files'],[])
+                    metadata=metadata_events[-1]
+                    self.assertEqual(len(list(current_dest.iterdir())),1)
+                    self.assertEqual((current_dest/metadata['files'][0]).read_bytes(),output.read_bytes())
+                    self.assertFalse((current_stage/'payload.mkv').exists(),'Completed videos must not retain a duplicate payload')
+    def test_instagram_identity_collections_and_redacted_errors(self):
+        for kind in ['reel','reels','p','tv']:
+            self.assertEqual(m.canonical(f'https://instagram.com/{kind}/IGdemo_-123/?utm_source=tracking&cnvx=private'),
+                ('https://www.instagram.com/p/IGdemo_-123/','instagram--IGdemo_-123'))
+        for uri in ['https://instagram.com.evil.test/p/ABC/','https://user@instagram.com/p/ABC/','https://instagram.com:8443/p/ABC/','https://instagram.com/stories/user/1/','https://instagram.com/user/','https://instagram.com/share/reel/ABC/','https://instagram.com/p/ABC%2fdef/','https://instagram.com/p/ABC/extra/']:
+            with self.assertRaises(ValueError):m.canonical(uri)
+        for info in [{'_type':'playlist','id':'IGdemo_-123','entries':[]},{'_type':'url','id':'IGdemo_-123'},{'id':'different'}]:
+            with self.assertRaises(ValueError):m.validate_info(info,'instagram--IGdemo_-123')
+        m.validate_info({'id':'IGdemo_-123'},'instagram--IGdemo_-123')
+        for code in ['instagram-X','instagram--']:
+            self.assertFalse(m.is_instagram(code));m.validate_info({'id':code},code)
+        error=m.public_error('https://www.instagram.com/reel/IGdemo_-123/',ValueError('signed-url?token=SECRET'))
+        self.assertIn('Instagram',error);self.assertNotIn('SECRET',error)
+        quality_error=m.public_error('https://instagram.com/p/IGdemo_-123/',ValueError('Requested format is not available'))
+        self.assertIn('calidad',quality_error);self.assertNotIn('privado',quality_error)
 if __name__=='__main__':unittest.main()

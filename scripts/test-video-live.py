@@ -4,6 +4,7 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser()
 parser.add_argument('--runtime',required=True)
 parser.add_argument('--python',default=sys.executable)
+parser.add_argument('--quality',type=int,default=360)
 parser.add_argument('--url',default='https://www.youtube.com/watch?v=jNQXAC9IVRw')
 args=parser.parse_args()
 runtime=pathlib.Path(args.runtime).resolve()
@@ -21,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix='video-live-',dir=cache) as temporary:
     threading.Thread(target=read,daemon=True).start()
     completed=False;last_state=None;deadline=time.monotonic()+240
     try:
-        child.stdin.write(json.dumps({'uri':args.url,'folder':str(dest.resolve()),'staging':str(stage.resolve()),'quality':360,'down':1024})+'\n');child.stdin.flush()
+        child.stdin.write(json.dumps({'uri':args.url,'folder':str(dest.resolve()),'staging':str(stage.resolve()),'quality':args.quality,'down':1024})+'\n');child.stdin.flush()
         while time.monotonic()<deadline:
             try:event=events.get(timeout=1)
             except queue.Empty:continue

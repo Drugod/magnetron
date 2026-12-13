@@ -15,6 +15,8 @@ struct Entry {
     files: Vec<PathBuf>,
     #[serde(default)]
     quality: u32,
+    #[serde(default)]
+    queued_resume: bool,
 }
 struct Running {
     child: crate::engine::OwnedProcess,
@@ -24,6 +26,8 @@ struct Running {
 }
 pub struct Downloads {
     video: bool,
+    #[cfg(test)]
+    worker_override: Mutex<Option<PathBuf>>,
     runtime: PathBuf,
     data: PathBuf,
     records: Mutex<BTreeMap<String, Entry>>,
@@ -105,7 +109,7 @@ impl Downloads {
         crate::secure_fs::private_dir(&data)?;
         let file = data.join("downloads.json");
         let mut records: BTreeMap<String, Entry> =
-            crate::secure_fs::load_queue(&file, if video { "YouTube" } else { "BitTorrent v2" })?;
+            crate::secure_fs::load_queue(&file, if video { "Vídeos" } else { "BitTorrent v2" })?;
         for e in records.values_mut() {
             if !matches!(e.row.state.as_str(), "completed" | "cancelled") {
                 e.row.state = "paused".into()
@@ -115,8 +119,9 @@ impl Downloads {
         }
         Ok(Arc::new(Self {
             video,
-            runtime,
-            data,
+            #[cfg(test)]
+            worker_override: Mutex::new(None),
+            runtime: data,
             records: Mutex::new(records),
             jobs: Mutex::new(BTreeMap::new()),
             control: Mutex::new(()),
@@ -251,10 +256,11 @@ impl Downloads {
                 },
                 files: vec![],
                 quality,
+                queued_resume: false,
             },
         );
         self.save()?;
-        if let Err(error) = self.spawn(&id, false) {
+        if let Err(error) = self.start_or_queue(&id, false) {
             self.records.lock().unwrap().get_mut(&id).unwrap().row.state = "error".into();
             self.records.lock().unwrap().get_mut(&id).unwrap().row.error = Some(error);
             self.save()?;
@@ -265,6 +271,51 @@ impl Downloads {
         self.data
             .join("metadata")
             .join(format!("{}.torrent", id.replace(':', "-")))
+    }
+    // Call while holding control: admission, completion and user actions share one queue.
+    fn start_or_queue(self: &Arc<Self>, id: &str, resume: bool) -> Result<(), String> {
+        if self.jobs.lock().unwrap().len() >= 8 {
+            let mut records = self.records.lock().unwrap();
+            let entry = records.get_mut(id).ok_or("Descarga no encontrada")?;
+            entry.row.state = "queued".into();
+            entry.queued_resume = resume;
+            drop(records);
+            return self.save();
+        }
+        self.spawn(id, resume)
+    }
+    fn drain_queue(self: &Arc<Self>) {
+        while self.jobs.lock().unwrap().len() < 8 {
+            let next = {
+                let mut records = self.records.lock().unwrap();
+                records
+                    .values_mut()
+                    .find(|e| e.row.state == "queued")
+                    .map(|e| {
+                        e.row.state = "resolving".into();
+                        (e.row.id.clone(), e.queued_resume)
+                    })
+            };
+            let Some((id, resume)) = next else { break };
+            if let Err(error) = self.spawn(&id, resume) {
+                if let Some(entry) = self.records.lock().unwrap().get_mut(&id) {
+                    entry.row.state = "error".into();
+                    entry.row.error = Some(error);
+                }
+            }
+            let _ = self.save();
+        }
+    }
+    fn worker_script(&self) -> PathBuf {
+        #[cfg(test)]
+        if let Some(path) = self.worker_override.lock().unwrap().as_ref() {
+            return path.clone();
+        }
+        self.runtime.join(if self.video {
+            "video_worker.py"
+        } else {
+            "worker.py"
+        })
     }
     fn spawn(self: &Arc<Self>, id: &str, resume: bool) -> Result<(), String> {
         if self.jobs.lock().unwrap().len() >= 8 {
@@ -280,16 +331,12 @@ impl Downloads {
         let staging = self
             .data
             .join("staging")
-            .join(id.split_once(':').ok_or("Identidad inválida")?.1);
+            .join(crate::video::staging_key(id)?);
         std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
         let mut cmd = Command::new(crate::platform::python(&self.runtime));
         cmd.arg("-I")
             .arg("-u")
-            .arg(self.runtime.join(if self.video {
-                "video_worker.py"
-            } else {
-                "worker.py"
-            }))
+            .arg(self.worker_script())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -416,6 +463,7 @@ impl Downloads {
                 }
             }
             let _ = this.save();
+            this.drain_queue();
         });
         Ok(())
     }
@@ -437,9 +485,6 @@ impl Downloads {
         if let Some(job) = self.jobs.lock().unwrap().remove(id) {
             stop(job)
         }
-        if action == "resume" {
-            self.spawn(id, true)?;
-        }
         let mut records = self.records.lock().unwrap();
         let row = &mut records.get_mut(id).unwrap().row;
         row.state = match action {
@@ -452,9 +497,23 @@ impl Downloads {
         row.download_speed = 0;
         row.upload_speed = 0;
         drop(records);
-        self.save()
+        self.save()?;
+        let result = if action == "resume" {
+            self.start_or_queue(id, true)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = &result {
+            if let Some(entry) = self.records.lock().unwrap().get_mut(id) {
+                entry.row.state = "error".into();
+                entry.row.error = Some(error.clone());
+            }
+            let _ = self.save();
+        }
+        self.drain_queue();
+        result
     }
-    pub fn remove(&self, id: &str, delete_files: bool) -> Result<(), String> {
+    pub fn remove(self: &Arc<Self>, id: &str, delete_files: bool) -> Result<(), String> {
         let _guard = self.control.lock().unwrap();
         if let Some(job) = self.jobs.lock().unwrap().remove(id) {
             stop(job)
@@ -475,6 +534,7 @@ impl Downloads {
         if metadata.is_file() {
             std::fs::remove_file(metadata).map_err(|e| e.to_string())?;
         }
+        self.drain_queue();
         Ok(())
     }
     pub fn shutdown(&self) {
@@ -555,6 +615,83 @@ pub fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mixed_video_batch_queues_and_drains_without_resuming_paused_items() {
+        let temp = tempfile::tempdir().unwrap();
+        let worker = temp.path().join("controlled-worker.py");
+        std::fs::write(
+            &worker,
+            r#"import sys,json,time,pathlib
+config=json.loads(sys.stdin.readline())
+print(json.dumps({'kind':'progress','state':'downloading','total':1}),flush=True)
+while not (pathlib.Path(config['folder'])/'release').exists(): time.sleep(.05)
+print(json.dumps({'kind':'completed'}),flush=True)
+"#,
+        )
+        .unwrap();
+        let downloads =
+            Downloads::new_video(crate::platform::dev_runtime(), temp.path().join("state"))
+                .unwrap();
+        *downloads.worker_override.lock().unwrap() = Some(worker);
+        for i in 0..10 {
+            let code = format!("video{i:06}");
+            let uri = if i % 2 == 0 {
+                format!("https://www.youtube.com/watch?v={code}")
+            } else {
+                format!("https://instagram.com/reel/{code}/")
+            };
+            downloads
+                .add_quality(uri, code, temp.path().to_path_buf(), 1080)
+                .unwrap();
+        }
+        assert_eq!(downloads.jobs.lock().unwrap().len(), 8);
+        let waiting: Vec<_> = downloads
+            .list()
+            .into_iter()
+            .filter(|r| r.state == "queued")
+            .collect();
+        assert_eq!(waiting.len(), 2);
+        let paused = waiting[0].id.clone();
+        downloads.action(&paused, "pause").unwrap();
+        std::fs::write(temp.path().join("release"), b"go").unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while downloads
+            .list()
+            .iter()
+            .filter(|r| r.state == "completed")
+            .count()
+            < 9
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(
+            downloads
+                .list()
+                .iter()
+                .filter(|r| r.state == "completed")
+                .count(),
+            9
+        );
+        assert_eq!(
+            downloads
+                .list()
+                .iter()
+                .find(|r| r.id == paused)
+                .unwrap()
+                .state,
+            "paused"
+        );
+        downloads.action(&paused, "resume").unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while downloads.list().iter().any(|r| r.state != "completed")
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(downloads.list().iter().all(|r| r.state == "completed"));
+        downloads.shutdown();
+    }
     #[test]
     fn identity_v2_and_hybrid() {
         let uri = format!(

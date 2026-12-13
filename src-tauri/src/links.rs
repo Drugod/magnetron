@@ -13,10 +13,12 @@ pub fn parse(text: &str) -> Result<Vec<Link>, String> {
         return Err("Pega como máximo 100 enlaces".into());
     }
     let mut links = vec![];
-    for line in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
-        if links.len() >= 100 {
-            return Err("Pega como máximo 100 enlaces".into());
-        }
+    for line in text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with('#'))
+    {
         let link = if line.starts_with("ed2k://") {
             // AICH/source hints from websites are not commands and are not forwarded.
             let parts: Vec<_> = line.split('|').collect();
@@ -50,22 +52,99 @@ pub fn parse(text: &str) -> Result<Vec<Link>, String> {
                 .unwrap_or_else(|| "Torrent".into());
             Link { uri, name }
         } else if line.starts_with("https://") {
-            let (_, uri) = crate::video::identity(line)?;
+            let (id, uri) = crate::video::identity(line)?;
             Link {
                 uri,
-                name: "YouTube".into(),
+                name: if id.starts_with("instagram:") {
+                    "Instagram"
+                } else {
+                    "YouTube"
+                }
+                .into(),
             }
         } else {
-            return Err("Pega enlaces eD2k, magnet o YouTube, uno por línea".into());
+            return Err("Pega enlaces eD2k, magnet, YouTube o Instagram, uno por línea".into());
         };
         if !links.iter().any(|old: &Link| old.uri == link.uri) {
+            if links.len() >= 100 {
+                return Err("Pega como máximo 100 enlaces".into());
+            }
             links.push(link)
         }
     }
     if links.is_empty() {
-        return Err("Pega un enlace eD2k o magnet".into());
+        return Err("Pega al menos un enlace de descarga".into());
     }
     Ok(links)
+}
+/// Read only an explicitly chosen/dropped bounded plain-text list, never commands.
+pub fn read_file(path: &std::path::Path) -> Result<String, String> {
+    use std::io::Read;
+    if !path.is_absolute()
+        || !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("list"))
+    {
+        return Err("Elige una lista de enlaces .txt o .list".into());
+    }
+    let file = std::fs::File::open(path).map_err(|_| "No se pudo leer la lista de enlaces")?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("Elige un archivo de texto".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(1_000_001)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.is_empty() || bytes.len() > 1_000_000 {
+        return Err("La lista está vacía o supera 1 MB".into());
+    }
+    let text = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+        if bytes.len() % 2 != 0 {
+            return Err("La lista debe ser texto UTF-8 o UTF-16".into());
+        }
+        let little = bytes[0] == 0xff;
+        let words: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|b| {
+                if little {
+                    u16::from_le_bytes([b[0], b[1]])
+                } else {
+                    u16::from_be_bytes([b[0], b[1]])
+                }
+            })
+            .collect();
+        String::from_utf16(&words).map_err(|_| "La lista debe ser texto UTF-8 o UTF-16")?
+    } else {
+        String::from_utf8(bytes).map_err(|_| "La lista debe ser texto UTF-8 o UTF-16")?
+    };
+    // Validate the whole file before adding any download or selecting a folder.
+    parse(&text)?;
+    Ok(text)
+}
+#[tauri::command]
+pub async fn read_download_link_file(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || read_file(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn choose_download_files(language: Option<String>) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title(if language.as_deref() == Some("en") {
+                "Import torrents or a link list"
+            } else {
+                "Importar torrents o una lista de enlaces"
+            })
+            .add_filter("Torrents / links", &["torrent", "txt", "list"])
+            .pick_files()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 pub fn enqueue(app: &tauri::AppHandle, args: impl IntoIterator<Item = String>) {
     let mut pending = PENDING.lock().unwrap();
@@ -105,7 +184,35 @@ pub fn register_link_handlers(app: tauri::AppHandle) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn mixed_text_lists_decode_safely_and_deduplicate() {
+        let temp = tempfile::tempdir().unwrap();
+        let magnet = format!("magnet:?xt=urn:btih:{}", "a".repeat(40));
+        let ed2k = format!("ed2k://|file|sample.bin|123|{}|/", "b".repeat(32));
+        let text = format!("# My list\r\nhttps://youtu.be/abcdefgh_-1\r\nhttps://instagram.com/reel/IGdemo_-123/?utm_source=tracking\n{magnet}\n{ed2k}\n{magnet}\n");
+        let path = temp.path().join("mixed.TXT");
+        for bytes in [
+            text.as_bytes().to_vec(),
+            [vec![0xef, 0xbb, 0xbf], text.as_bytes().to_vec()].concat(),
+            [
+                vec![0xff, 0xfe],
+                text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            ]
+            .concat(),
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(parse(&read_file(&path).unwrap()).unwrap().len(), 4);
+        }
+        std::fs::write(&path, "https://example.com/untrusted.exe").unwrap();
+        assert!(read_file(&path).is_err());
+        std::fs::write(&path, vec![b'a'; 1_000_001]).unwrap();
+        assert!(read_file(&path).is_err());
+        assert!(read_file(std::path::Path::new("relative.txt")).is_err());
+    }
+    #[test]
     fn pasted_and_browser_links_are_strict() {
+        let ig = parse("https://instagram.com/reel/IGdemo_-123/?utm_source=tracking\nhttps://www.instagram.com/p/IGdemo_-123/").unwrap();
+        assert_eq!(ig.len(), 1);
+        assert_eq!(ig[0].name, "Instagram");
         let uri = format!("ed2k://|file|Mi%20fichero%2B.pdf|123|{}|/", "a".repeat(32));
         let rows = parse(&format!("{uri}\n{uri}")).unwrap();
         assert_eq!(rows.len(), 1);

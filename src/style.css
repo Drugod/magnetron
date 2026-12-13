@@ -1213,3 +1213,20 @@ input[type="checkbox"]:checked::after {
 #app-update-dialog [data-no-i18n] {
   font-variant-numeric: tabular-nums;
 }
+
+.search-box .import-files {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 5px;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 8px;
+}
+.search-box .import-files:hover {
+  color: var(--accent);
+  background: var(--soft);
+}
