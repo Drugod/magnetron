@@ -17,6 +17,7 @@ export interface Download {
 const labels: Record<string, string> = {
   resolving: "Buscando fuentes",
   queued: "En cola",
+  retrying: "Reintentando conexión",
   checking: "Comprobando",
   downloading: "Descargando",
   waiting: "Esperando fuentes o turno",
@@ -59,7 +60,7 @@ export function setupDownloads(notify: (s: string) => void) {
     .querySelector(".workspace")!
     .insertAdjacentHTML(
       "beforeend",
-      `<main id="downloads-view" class="downloads-view" hidden><div class="downloads-heading"><h1>Descargas</h1><span id="downloads-summary" class="muted"></span></div><div class="downloads-table-wrap"><table class="downloads-table"><caption class="sr-only">Descargas BitTorrent, eD2k, YouTube e Instagram</caption><thead><tr><th scope="col">Nombre</th><th scope="col">Red</th><th scope="col">Tamaño</th><th scope="col">Progreso</th><th scope="col">Estado</th><th scope="col">↓ Bajada</th><th scope="col">↑ Subida</th><th scope="col">Tiempo restante</th><th scope="col">Acciones</th></tr></thead><tbody id="downloads-list"></tbody></table></div><p id="downloads-feedback" role="status"></p><p class="muted downloads-note">Los archivos se guardan en la carpeta elegida. Durante la descarga se intercambian piezas. Al completar se liberan los archivos; cancelar conserva los parciales.</p></main>`,
+      `<main id="downloads-view" class="downloads-view" hidden><div class="downloads-heading"><h1>Descargas</h1><span id="downloads-summary" class="muted"></span></div><section id="downloads-bulk" class="downloads-bulk" aria-label="Acciones de selección" hidden><span><b id="downloads-selected-count">0</b> seleccionadas</span><button id="downloads-bulk-resume" class="text-button">Reintentar / Reanudar</button><button id="downloads-bulk-pause" class="text-button">Pausar</button><button id="downloads-bulk-cancel" class="text-button">Cancelar</button><button id="downloads-bulk-remove" class="text-button">Quitar del listado</button><button id="downloads-bulk-delete" class="text-button danger">Eliminar archivos…</button><button id="downloads-bulk-clear" class="text-button">Deseleccionar</button></section><div class="downloads-table-wrap"><table class="downloads-table"><caption class="sr-only">Descargas BitTorrent, eD2k, YouTube e Instagram</caption><thead><tr><th scope="col"><label class="download-name"><input id="downloads-select-all" type="checkbox" aria-label="Seleccionar todas las descargas">Nombre</label></th><th scope="col">Red</th><th scope="col">Tamaño</th><th scope="col">Progreso</th><th scope="col">Estado</th><th scope="col">↓ Bajada</th><th scope="col">↑ Subida</th><th scope="col">Tiempo restante</th><th scope="col">Acciones</th></tr></thead><tbody id="downloads-list"></tbody></table></div><p id="downloads-feedback" role="status"></p><p class="muted downloads-note">Los archivos se guardan en la carpeta elegida. Durante la descarga se intercambian piezas. Al completar se liberan los archivos; cancelar conserva los parciales.</p></main>`,
     );
   const panel = document.querySelector<HTMLElement>("#downloads-view")!,
     body = document.querySelector<HTMLTableSectionElement>("#downloads-list")!,
@@ -84,8 +85,166 @@ export function setupDownloads(notify: (s: string) => void) {
   confirmation.hidden = true;
   confirmation.setAttribute("role", "alert");
   panel.prepend(confirmation);
+  const selected = new Set<string>();
+  let latest: Download[] = [];
+  let bulkBusy = false;
+  const bulk = document.querySelector<HTMLElement>("#downloads-bulk")!;
+  const selectAll = document.querySelector<HTMLInputElement>(
+    "#downloads-select-all",
+  )!;
+  const resumable = (d: Download) =>
+    ["error", "paused", "cancelled"].includes(d.state);
+  const pausable = (d: Download) =>
+    [
+      "queued",
+      "retrying",
+      "downloading",
+      "waiting",
+      "resolving",
+      "checking",
+      "finalizing",
+    ].includes(d.state);
+  function bulkButton(id: string) {
+    return document.querySelector<HTMLButtonElement>(`#downloads-bulk-${id}`)!;
+  }
+  function updateSelection() {
+    const chosen = latest.filter((d) => selected.has(d.id));
+    bulk.hidden = !chosen.length;
+    bulk.setAttribute("aria-busy", String(bulkBusy));
+    document.querySelector("#downloads-selected-count")!.textContent = String(
+      chosen.length,
+    );
+    selectAll.checked = !!latest.length && chosen.length === latest.length;
+    selectAll.indeterminate = !!chosen.length && chosen.length < latest.length;
+    selectAll.disabled = bulkBusy || !latest.length;
+    for (const button of bulk.querySelectorAll<HTMLButtonElement>("button"))
+      button.disabled = bulkBusy;
+    bulkButton("resume").disabled ||= !chosen.some(resumable);
+    bulkButton("pause").disabled ||= !chosen.some(pausable);
+    bulkButton("cancel").disabled ||= !chosen.some(
+      (d) => !["completed", "cancelled"].includes(d.state),
+    );
+    for (const [id, r] of rows) {
+      r.select.checked = selected.has(id);
+      r.select.disabled = bulkBusy;
+      r.row.classList.toggle("download-selected", selected.has(id));
+      for (const button of r.row.querySelectorAll<HTMLButtonElement>("button"))
+        button.disabled = bulkBusy;
+    }
+  }
+  selectAll.onchange = () => {
+    for (const d of latest) {
+      if (selectAll.checked) selected.add(d.id);
+      else selected.delete(d.id);
+    }
+    updateSelection();
+  };
+  bulkButton("clear").onclick = () => {
+    selected.clear();
+    updateSelection();
+  };
+  async function applyBulk(ids: string[], action: string, deleteFiles = false) {
+    if (bulkBusy) return;
+    bulkBusy = true;
+    menu.hidden = true;
+    confirmation.hidden = true;
+    updateSelection();
+    let failed = 0;
+    try {
+      // Clear selected queued work before stopping active jobs: freeing a
+      // worker must not start another download that this batch will cancel.
+      const queued = new Set(
+        latest.filter((d) => d.state === "queued").map((d) => d.id),
+      );
+      const ordered =
+        action === "resume"
+          ? ids
+          : [...ids].sort(
+              (a, b) => Number(queued.has(b)) - Number(queued.has(a)),
+            );
+      for (const id of ordered) {
+        try {
+          if (action === "remove") {
+            await invoke("remove_download", { id, deleteFiles });
+            selected.delete(id);
+          } else await invoke("download_action", { id, action });
+        } catch {
+          failed++;
+        }
+      }
+      notify(
+        failed
+          ? "Algunas descargas no se pudieron procesar. Revisa las seleccionadas."
+          : "Operación completada",
+      );
+    } finally {
+      bulkBusy = false;
+      await refresh();
+      updateSelection();
+    }
+  }
+  for (const [button, action, eligible] of [
+    ["resume", "resume", resumable],
+    ["pause", "pause", pausable],
+    [
+      "cancel",
+      "cancel",
+      (d: Download) => !["completed", "cancelled"].includes(d.state),
+    ],
+    ["remove", "remove", (_d: Download) => true],
+  ] as const) {
+    bulkButton(button).onclick = () =>
+      void applyBulk(
+        latest
+          .filter((d) => selected.has(d.id) && eligible(d))
+          .map((d) => d.id),
+        action,
+      );
+  }
+  bulkButton("delete").onclick = () => {
+    const snapshot = latest.filter((d) => selected.has(d.id));
+    if (!snapshot.length || bulkBusy) return;
+    const title = el(
+      "strong",
+      "¿Eliminar las descargas seleccionadas y sus archivos?",
+    );
+    const list = el("ul");
+    for (const d of snapshot) {
+      const item = el("li", d.name);
+      item.dataset.noI18n = "";
+      list.append(item);
+    }
+    const details = el("details");
+    details.append(el("summary", "Ver descargas seleccionadas"), list);
+    confirmation.replaceChildren(
+      title,
+      el(
+        "p",
+        "Se eliminarán definitivamente los archivos de esta descarga y sus subcarpetas vacías. Se conservarán la carpeta de destino y los demás archivos.",
+      ),
+      details,
+    );
+    const yes = el("button", "Eliminar archivos", "danger"),
+      no = el("button", "Conservar", "text-button");
+    yes.onclick = () => {
+      yes.disabled = true;
+      void applyBulk(
+        snapshot.map((d) => d.id),
+        "remove",
+        true,
+      );
+    };
+    no.onclick = () => {
+      confirmation.hidden = true;
+      bulkButton("delete").focus();
+    };
+    confirmation.append(yes, no);
+    confirmation.hidden = false;
+    no.focus();
+  };
   let menuInvoker: HTMLElement | null = null;
   function context(d: Download, x: number, y: number) {
+    if (bulkBusy) return;
     menuInvoker = document.activeElement as HTMLElement | null;
     menu.replaceChildren();
     menu.hidden = false;
@@ -176,6 +335,8 @@ export function setupDownloads(notify: (s: string) => void) {
       progress: HTMLProgressElement;
       percent: HTMLElement;
       state: string;
+      select: HTMLInputElement;
+      name: HTMLElement;
     }
   >();
   let busy = false;
@@ -189,7 +350,9 @@ export function setupDownloads(notify: (s: string) => void) {
         : "Todavía no hay descargas. Busca un archivo y pulsa Descargar.";
       document.querySelector("#downloads-summary")!.textContent =
         `${items.length} archivos · ↓ ${bytes(items.reduce((n, d) => n + d.download_speed, 0))}/s · ↑ ${bytes(items.reduce((n, d) => n + d.upload_speed, 0))}/s`;
+      latest = items;
       const ids = new Set(items.map((d) => d.id));
+      for (const id of selected) if (!ids.has(id)) selected.delete(id);
       for (const [id, r] of rows)
         if (!ids.has(id)) {
           r.row.remove();
@@ -207,11 +370,22 @@ export function setupDownloads(notify: (s: string) => void) {
           const percent = el("span");
           cells[3].append(progress, percent);
           body.append(row);
-          r = { row, cells, progress, percent, state: "" };
+          const select = el("input");
+          select.type = "checkbox";
+          const name = el("span");
+          const label = el("label", "", "download-name");
+          label.append(select, name);
+          cells[0].append(label);
+          select.onchange = () => {
+            if (select.checked) selected.add(d.id);
+            else selected.delete(d.id);
+            updateSelection();
+          };
+          r = { row, cells, progress, percent, state: "", select, name };
           rows.set(d.id, r);
         }
         const c = r.cells;
-        c[0].textContent = d.name;
+        r.name.textContent = d.name;
         c[0].dataset.noI18n = "";
         r.row.tabIndex = 0;
         r.row.oncontextmenu = (e) => {
@@ -243,7 +417,8 @@ export function setupDownloads(notify: (s: string) => void) {
           r.progress.removeAttribute("value");
           r.percent.textContent = "—";
         }
-        c[4].textContent = labels[d.state] ?? d.state;
+        c[4].replaceChildren(el("span", labels[d.state] ?? d.state));
+        if (d.error) c[4].append(el("small", d.error, "download-error-detail"));
         c[4].title = d.error ?? "";
         r.row.classList.toggle("download-error", d.state === "error");
         c[5].textContent = `${bytes(d.download_speed)}/s`;
@@ -255,6 +430,7 @@ export function setupDownloads(notify: (s: string) => void) {
           const action = (label: string, op: string) => {
             const b = el("button", label, "text-button");
             b.onclick = async () => {
+              if (bulkBusy) return;
               b.disabled = true;
               try {
                 await invoke("download_action", { id: d.id, action: op });
@@ -268,9 +444,15 @@ export function setupDownloads(notify: (s: string) => void) {
             c[8].append(b);
           };
           if (
-            ["downloading", "waiting", "resolving", "checking"].includes(
-              d.state,
-            )
+            [
+              "queued",
+              "retrying",
+              "downloading",
+              "waiting",
+              "resolving",
+              "checking",
+              "finalizing",
+            ].includes(d.state)
           )
             action("Pausar", "pause");
           if (["paused", "error", "cancelled"].includes(d.state))
@@ -292,6 +474,7 @@ export function setupDownloads(notify: (s: string) => void) {
           c[8].append(more);
         }
       }
+      updateSelection();
     } catch (e) {
       feedback.textContent = String(e);
     } finally {

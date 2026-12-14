@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.6
+
+- Select downloads individually or all at once and retry/resume, pause, cancel, remove list entries or confirm deletion of their files. Batch operations keep unselected/new downloads and unrelated destination files.
+- Prefer complete Instagram video formats, accept absent remote dimensions and verify the real short-edge quality before publishing portrait videos.
+- Run one Instagram transfer at a time while keeping the general eight-worker limit and independent YouTube capacity. Space provider requests and retry a transient server/media failure once after a wait with refreshed metadata and an alternate format.
+- Display error details directly in Downloads and distinguish temporary request limits, server failures, interruptions and unsupported content.
+- Delete owned private video partials when deleting files, with guarded paths and interrupted-publication recovery protection. List-only removal retains payloads.
+
 ## 0.9.5
 
 - Download individual public Instagram Reels and video posts through the existing search/link bar, quality preference and integrated downloads.

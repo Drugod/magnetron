@@ -1230,3 +1230,65 @@ input[type="checkbox"]:checked::after {
   color: var(--accent);
   background: var(--soft);
 }
+
+.downloads-bulk {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.downloads-bulk[hidden] {
+  display: none;
+}
+.download-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.download-name input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.download-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.download-selected {
+  background: var(--soft);
+}
+.download-error-detail {
+  display: block;
+  white-space: normal;
+  min-width: 180px;
+  max-width: 300px;
+  line-height: 1.5;
+  margin-top: 5px;
+}
+.download-delete-confirmation details {
+  margin: 12px 0;
+}
+.download-delete-confirmation ul {
+  max-height: 180px;
+  overflow: auto;
+}
+
+.download-name input[type="checkbox"] {
+  appearance: auto;
+  background: revert;
+  border: revert;
+  border-radius: 3px;
+  padding: 0;
+  position: static;
+  transition: none;
+}
+.download-name input[type="checkbox"]::after {
+  content: none;
+  display: none;
+}
