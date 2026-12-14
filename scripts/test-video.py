@@ -116,9 +116,15 @@ class VideoSafety(unittest.TestCase):
                     self.assertEqual(metadata_events[0]['name'],'Safe / video title')
                     self.assertEqual(metadata_events[0]['files'],[])
                     metadata=metadata_events[-1]
+                    self.assertIs(metadata['published'],True)
                     self.assertEqual(len(list(current_dest.iterdir())),1)
                     self.assertEqual((current_dest/metadata['files'][0]).read_bytes(),output.read_bytes())
                     self.assertFalse((current_stage/'payload.mkv').exists(),'Completed videos must not retain a duplicate payload')
+                    rejected=io.StringIO();m.STOP.clear()
+                    with patch.object(m,'__file__',str(runtime/'video_worker.py')),patch.object(m,'commands',lambda:None),patch.object(m.sys,'stdin',io.StringIO(json.dumps(request)+'\n')),patch.object(yt_dlp,'YoutubeDL',Extractor),patch.object(m.STOP,'wait',return_value=False),patch.object(m,'publish',side_effect=FileExistsError('An unrelated file exists')),contextlib.redirect_stdout(rejected):
+                        with self.assertRaises(FileExistsError):m.main()
+                    rejected_events=[json.loads(line) for line in rejected.getvalue().splitlines()]
+                    self.assertFalse(any(e.get('files') for e in rejected_events),'A failed publication must never claim an existing destination file')
     def test_instagram_quality_checks_real_portrait_dimensions_before_publication(self):
         runtime=pathlib.Path(os.environ.get('MAGNETRON_VIDEO_RUNTIME',str(ROOT/('vendor/v2-runtime' if os.name=='nt' else 'vendor/native/v2'))))
         suffix='.exe' if os.name=='nt' else ''

@@ -25,6 +25,8 @@ let appearance: Appearance = ["light", "dark"].includes(
 export const getLanguage = () => language;
 export const locale = () => (language === "en" ? "en-GB" : "es-ES");
 const pairs: Record<string, string> = {
+  "Ya existe un archivo diferente con este nombre. Se ha conservado sin modificarlo.":
+    "A different file with this name already exists. It has been preserved unchanged.",
   "No se pudo guardar el vídeo. Comprueba el espacio libre y los permisos de la carpeta de descarga.":
     "Could not save the video. Check free space and download-folder permissions.",
   "Caché de vídeo fuera de la carpeta de la aplicación":

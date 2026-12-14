@@ -41,6 +41,8 @@ def public_error(uri,error):
     if 'requested format is not available' in str(error).lower():
         return 'No hay una versión disponible con la calidad elegida. Elige una calidad superior o Mejor disponible.'
     detail=str(error).lower()
+    if isinstance(error,FileExistsError) or 'a file with this name already exists' in detail:
+        return 'Ya existe un archivo diferente con este nombre. Se ha conservado sin modificarlo.'
     if 'unable to open for writing' in detail or 'no space left' in detail or 'permission denied' in detail:
         return 'No se pudo guardar el vídeo. Comprueba el espacio libre y los permisos de la carpeta de descarga.'
     if provider=='Instagram':
@@ -289,8 +291,10 @@ def main():
     title=''.join(c for c in title if unicodedata.category(c) not in ('Cc','Cf','Cs'))
     safe=re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]','_',title).strip(' .').encode('utf-8')[:min(180,220-len(identifier))].decode('utf-8','ignore').rstrip(' .') or ('Instagram' if is_instagram(identifier) else 'YouTube')
     name=f'{safe} [{identifier}]{source.suffix}'
-    emit('metadata',name=name,files=[name],total=source.stat().st_size)
     publish(source,folder/name,identifier,stage/'publish.json')
+    # Claim the destination only after exclusive publication/identical-content
+    # verification succeeds. A collision is never an owned download file.
+    emit('metadata',name=name,files=[name],total=source.stat().st_size,published=True)
     emit('completed')
     # The destination is now durable. Do not retain a second full video in
     # application data; only private downloader payload files are removed.

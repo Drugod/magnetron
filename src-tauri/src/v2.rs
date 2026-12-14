@@ -17,6 +17,8 @@ struct Entry {
     quality: u32,
     #[serde(default)]
     queued_resume: bool,
+    #[serde(default)]
+    published: bool,
 }
 struct Running {
     child: crate::engine::OwnedProcess,
@@ -258,6 +260,7 @@ impl Downloads {
                 files: vec![],
                 quality,
                 queued_resume: false,
+                published: false,
             },
         );
         self.save()?;
@@ -416,6 +419,10 @@ impl Downloads {
                         {
                             error = Some("Metadatos v2 con rutas inválidas".into());
                             break;
+                        }
+                        if this.video {
+                            e.published =
+                                message["published"].as_bool() == Some(true) && !files.is_empty();
                         }
                         e.files = files;
                         if this.video {
@@ -588,7 +595,12 @@ impl Downloads {
             if self.video {
                 self.delete_video_cache(id)?;
             }
-            crate::downloads::delete_payload(std::path::Path::new(&e.row.folder), &e.files)?;
+            // Older video queues could claim a destination before publication
+            // failed (for example on a filename collision). Completed videos or explicit
+            // post-publication proof establish ownership; leave all other destination files.
+            if !self.video || e.row.state == "completed" || e.published {
+                crate::downloads::delete_payload(std::path::Path::new(&e.row.folder), &e.files)?;
+            }
         }
         self.records.lock().unwrap().remove(id);
         self.save()?;
@@ -701,7 +713,7 @@ mod tests {
                     id: id.into(),
                     name: "video".into(),
                     folder: folder.to_string_lossy().into_owned(),
-                    state: "cancelled".into(),
+                    state: "completed".into(),
                     completed_bytes: 0,
                     total_bytes: 0,
                     download_speed: 0,
@@ -712,6 +724,7 @@ mod tests {
                 files: vec![PathBuf::from("video.mkv")],
                 quality: 1080,
                 queued_resume: false,
+                published: false,
             },
         );
         // List-only removal must retain both the destination and private cache.
@@ -726,6 +739,59 @@ mod tests {
         assert!(folder.join("keep.txt").exists());
         assert!(stage.join("keep.txt").exists());
         assert!(folder.is_dir());
+        let mut legacy = downloads.records.lock().unwrap();
+        legacy.insert(
+            id.into(),
+            Entry {
+                row: Download {
+                    id: id.into(),
+                    name: "collision".into(),
+                    folder: folder.to_string_lossy().into_owned(),
+                    state: "error".into(),
+                    completed_bytes: 0,
+                    total_bytes: 0,
+                    download_speed: 0,
+                    upload_speed: 0,
+                    error: Some("collision".into()),
+                    uri: "https://instagram.com/p/cacheDemo/".into(),
+                },
+                files: vec![PathBuf::from("keep.txt")],
+                quality: 1080,
+                queued_resume: false,
+                published: false,
+            },
+        );
+        drop(legacy);
+        downloads.remove(id, true).unwrap();
+        assert_eq!(
+            std::fs::read(folder.join("keep.txt")).unwrap(),
+            b"unrelated"
+        );
+        std::fs::write(folder.join("owned.mkv"), b"owned").unwrap();
+        downloads.records.lock().unwrap().insert(
+            id.into(),
+            Entry {
+                row: Download {
+                    id: id.into(),
+                    name: "owned".into(),
+                    folder: folder.to_string_lossy().into_owned(),
+                    state: "paused".into(),
+                    completed_bytes: 0,
+                    total_bytes: 0,
+                    download_speed: 0,
+                    upload_speed: 0,
+                    error: None,
+                    uri: "https://instagram.com/p/cacheDemo/".into(),
+                },
+                files: vec![PathBuf::from("owned.mkv")],
+                quality: 1080,
+                queued_resume: false,
+                published: true,
+            },
+        );
+        downloads.remove(id, true).unwrap();
+        assert!(!folder.join("owned.mkv").exists());
+        assert!(folder.join("keep.txt").exists());
     }
     #[test]
     fn instagram_runs_one_at_a_time_without_blocking_youtube() {
