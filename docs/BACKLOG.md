@@ -1,6 +1,6 @@
 # MAGNETRON release checklist
 
-Updated December 14, 2026. Published baseline: [0.9.5](https://github.com/Drugod/magnetron/releases/tag/v0.9.5). The authorised release has been published and its public download/update links verified.
+Updated December 14, 2026. Published baseline: [0.9.6](https://github.com/Drugod/magnetron/releases/tag/v0.9.6). The authorised release has been published and its public download/update links verified.
 
 ## Delivered baseline
 
@@ -9,6 +9,15 @@ Updated December 14, 2026. Published baseline: [0.9.5](https://github.com/Drugod
 - Spanish/English, appearance controls, source automation and optional DHT/Kad discovery.
 - Queue recovery, owned-engine crash containment, installed version display and five signed application-update channels.
 - Version 0.9.0 and 0.9.1 package, runtime, security and accessibility checks passed; prolonged recovery evidence is documented for 0.9.0. Do not infer that future builds inherit those results automatically.
+
+## 0.9.6 delivery
+
+- Completed: one-at-a-time Instagram transfers with independent YouTube queue progress, spaced provider requests, complete-format preference and one delayed retry of transient media/server failures with refreshed metadata and alternate format selection. Actual portrait dimensions are validated before publication; variant-specific partial filenames are bounded and private.
+- Completed: visible per-row error reasons that distinguish temporary request limits, server/transport failures and unsupported content. Two previously failing private samples downloaded/probed at the default bound; another continued to return remote media-server failures. No universal provider availability or proven single cause is claimed.
+- Completed: partial/all checkbox selection and bulk retry/resume, pause, cancel, list-only removal and captured-selection file deletion with confirmation. Unselected/new entries, unrelated files and destination folders are preserved. Failed per-row operations do not stop the remaining selection.
+- Completed: confirmed video-file deletion clears owned private staging payloads through guarded paths; list-only removal retains them and interrupted-publication evidence is protected for recovery.
+- Completed: 33 frontend tests, eight offline real-tool video tests, Edge language/theme/axe/bulk checks, real-worker Rust queue/deletion tests and signed Windows/Linux/Mac package/runtime/update gates. Security, accessibility and native updater recovery passed. See [verification](VERIFICATION-0.9.6.md).
+- Completed: 19 verified public assets and point-in-time exact Windows installer/application Defender scans reporting no threats with intelligence 1.465.86.0; scope and limitations are attached.
 
 ## 0.9.5 delivery
 
