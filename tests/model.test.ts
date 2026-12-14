@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   mergeResults,
+  isDownloadInput,
   mergeSearchResults,
   isCurrentlyAvailable,
   bytes,
@@ -266,4 +267,17 @@ describe("Search result retention", () => {
     ).toMatchObject(rows);
     expect(mergeSearchResults([], [ed], later)).toEqual([]);
   });
+});
+
+it("recognises mixed multiline downloads without sending headers or links to torrent searches", () => {
+  expect(
+    isDownloadInput(
+      "# My list\nhttps://instagram.com/reel/IGdemo_-123/\nmagnet:?xt=urn:btih:abc",
+    ),
+  ).toBe(true);
+  expect(
+    isDownloadInput("Notes\r\n  https://www.youtube.com/watch?v=abcdefgh_-1"),
+  ).toBe(true);
+  expect(isDownloadInput("ed2k://|file|a.bin|123|hash|/")).toBe(true);
+  expect(isDownloadInput("Ubuntu Desktop\n2026 ISO")).toBe(false);
 });

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.5
+
+- Download individual public Instagram Reels and video posts through the existing search/link bar, quality preference and integrated downloads.
+- Import mixed YouTube/Instagram/magnet/eD2k link lists from UTF-8/UTF-16 .txt/.list files using the new file icon or drag/drop; retain local .torrent imports and mixed pasted batches.
+- Queue video/v2 batches beyond eight active workers automatically, preserving paused items, collision protections and provider-isolated staging.
+- Update pinned yt-dlp, its JavaScript component and certificate bundle. Validate individual metadata before downloading; reject profiles, stories and multi-item posts without reading browser accounts or cookies.
+- Remove the expired picomatch advisory exception after upstream withdrawal; all moderate/high/critical npm findings now block without exceptions.
+
 ## 0.9.4
 
 - Move Updates out of Shared folders into an independent Settings section.

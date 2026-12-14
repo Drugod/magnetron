@@ -28,7 +28,7 @@ export function torrentDropHandler(
       return;
     if (
       event.type === "enter" &&
-      !event.paths.some((path) => /\.torrent$/i.test(path))
+      !event.paths.some((path) => /\.(torrent|txt|list)$/i.test(path))
     )
       return;
     if (event.type !== "drop") {

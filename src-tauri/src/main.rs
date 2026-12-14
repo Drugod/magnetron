@@ -279,7 +279,7 @@ async fn remove_download(
     delete_files: bool,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    if id.starts_with("youtube:") {
+    if video::is_id(&id) {
         return state.video_downloads.remove(&id, delete_files);
     }
     if id.starts_with("bt2:") {
@@ -297,7 +297,16 @@ async fn download_action(
     action: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    if id.starts_with("youtube:") {
+    if video::is_id(&id) {
+        if action == "resume" {
+            let quality = state
+                .storage
+                .lock()
+                .map_err(|e| e.to_string())?
+                .settings()?
+                .video_quality;
+            state.video_downloads.retry_video_quality(&id, quality)?;
+        }
         return state.video_downloads.action(&id, &action);
     }
     if id.starts_with("bt2:") {
@@ -310,7 +319,7 @@ async fn download_action(
 }
 #[tauri::command]
 async fn open_download_folder(id: String, state: State<'_, AppState>) -> Result<(), String> {
-    let folder = if id.starts_with("youtube:") {
+    let folder = if video::is_id(&id) {
         state.video_downloads.folder(&id)?
     } else if id.starts_with("bt2:") {
         state.v2_downloads.folder(&id)?
@@ -819,6 +828,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             links::parse_download_links,
+            links::choose_download_files,
+            links::read_download_link_file,
             links::take_download_links,
             links::register_link_handlers,
             set_download_folder,

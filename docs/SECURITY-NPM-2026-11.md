@@ -1,4 +1,6 @@
-# Temporary build-tool advisory assessment
+# Historical build-tool advisory assessment
+
+Closed in 0.9.5: [GitHub withdrew this advisory on 2026-11-18](https://github.com/advisories/GHSA-fc5q-39xc-vjpf). The full current npm audit reports no advisories. The expired exception has been removed; all moderate/high/critical findings, including this advisory if reported again, block CI. The assessment below records the historical 0.9.3/0.9.4 decision and is not an active exception.
 
 Reviewed: 2026-11-18. Exception expires **2026-12-02** (UTC); CI fails again if still reported on that date. This is a scoped risk acceptance, not a dependency fix or a clean raw npm audit.
 
