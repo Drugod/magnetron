@@ -443,7 +443,7 @@ it("bulk list removal preserves files and applies only to checked rows", async (
     id,
     name: id,
     folder: "C:/Downloads",
-    state: "completed",
+    state: id === "first" ? "downloading" : "queued",
     completed_bytes: 1,
     total_bytes: 1,
     download_speed: 0,
@@ -463,6 +463,27 @@ it("bulk list removal preserves files and applies only to checked rows", async (
   await vi.waitFor(() =>
     expect(document.querySelectorAll("#downloads-list tr")).toHaveLength(2),
   );
+  document.querySelector<HTMLInputElement>("#downloads-select-all")!.click();
+  document.querySelector<HTMLButtonElement>("#downloads-bulk-cancel")!.click();
+  await vi.waitFor(() =>
+    expect(
+      api.invoke.mock.calls.filter(
+        ([command]) => command === "download_action",
+      ),
+    ).toHaveLength(2),
+  );
+  expect(
+    api.invoke.mock.calls
+      .filter(([command]) => command === "download_action")
+      .map(([, args]) => args!.id),
+  ).toEqual(["second", "first"]);
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector<HTMLInputElement>("#downloads-select-all")!
+        .disabled,
+    ).toBe(false),
+  );
+  document.querySelector<HTMLInputElement>("#downloads-select-all")!.click();
   document
     .querySelector<HTMLInputElement>('#downloads-list input[type="checkbox"]')!
     .click();

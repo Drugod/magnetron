@@ -151,7 +151,18 @@ export function setupDownloads(notify: (s: string) => void) {
     updateSelection();
     let failed = 0;
     try {
-      for (const id of ids) {
+      // Clear selected queued work before stopping active jobs: freeing a
+      // worker must not start another download that this batch will cancel.
+      const queued = new Set(
+        latest.filter((d) => d.state === "queued").map((d) => d.id),
+      );
+      const ordered =
+        action === "resume"
+          ? ids
+          : [...ids].sort(
+              (a, b) => Number(queued.has(b)) - Number(queued.has(a)),
+            );
+      for (const id of ordered) {
         try {
           if (action === "remove") {
             await invoke("remove_download", { id, deleteFiles });

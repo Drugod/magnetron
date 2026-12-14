@@ -10,7 +10,7 @@ The owner’s failed cases exposed actual HTTP 500/media-transfer failures and d
 
 ## Bulk download controls
 
-Use the checkboxes beside download names or the header checkbox to select multiple rows. The selection toolbar offers Retry / Resume, Pause, Cancel, Remove from list and Delete files. Only applicable states are acted on. File deletion requires confirmation with the captured list of downloads; later additions and unselected entries are preserved. Failures do not stop the remainder and failed rows remain available for review.
+Use the checkboxes beside download names or the header checkbox to select multiple rows. The selection toolbar offers Retry / Resume, Pause, Cancel, Remove from list and Delete files. Only applicable states are acted on. Selected queued entries are cleared before active jobs so cancellation does not start other selected work. File deletion requires confirmation with the captured list of downloads; later additions and unselected entries are preserved. Failures do not stop the remainder and failed rows remain available for review.
 
 Removing list entries preserves files. Confirmed deletion uses the existing guarded per-download file-removal backend, preserves the destination and unrelated files and removes owned private video payload partials. Interrupted-publication journals are preserved for recovery rather than discarded. Video destination ownership is recorded only after successful publication; failed legacy entries cannot delete a pre-existing colliding destination file. Error reasons now appear directly below the row’s status. Spanish and English, light and dark appearance and keyboard access remain supported.
 
