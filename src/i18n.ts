@@ -25,6 +25,8 @@ let appearance: Appearance = ["light", "dark"].includes(
 export const getLanguage = () => language;
 export const locale = () => (language === "en" ? "en-GB" : "es-ES");
 const pairs: Record<string, string> = {
+  "No se pudo guardar el vídeo. Comprueba el espacio libre y los permisos de la carpeta de descarga.":
+    "Could not save the video. Check free space and download-folder permissions.",
   "Caché de vídeo fuera de la carpeta de la aplicación":
     "Video cache is outside the application folder",
   "Reanuda esta descarga para recuperar su publicación interrumpida antes de eliminar sus archivos":

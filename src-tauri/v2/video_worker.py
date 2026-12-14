@@ -41,6 +41,8 @@ def public_error(uri,error):
     if 'requested format is not available' in str(error).lower():
         return 'No hay una versión disponible con la calidad elegida. Elige una calidad superior o Mejor disponible.'
     detail=str(error).lower()
+    if 'unable to open for writing' in detail or 'no space left' in detail or 'permission denied' in detail:
+        return 'No se pudo guardar el vídeo. Comprueba el espacio libre y los permisos de la carpeta de descarga.'
     if provider=='Instagram':
         if '429' in detail or 'rate-limit' in detail or 'too many requests' in detail:
             return 'Instagram ha limitado temporalmente las peticiones. Espera unos minutos antes de reintentar.'
@@ -266,7 +268,7 @@ def main():
                         if isinstance(fmt.get('url'),str):
                             # A refreshed/changed variant must never append to
                             # another format's old partial file.
-                            fmt['format_id']=str(fmt.get('format_id') or f'ig-{index:04}')+'-'+hashlib.sha256(fmt['url'].encode()).hexdigest()
+                            fmt['format_id']=f'ig{index:03x}-'+hashlib.sha256(fmt['url'].encode()).hexdigest()[:16]
                 info=ydl.process_ie_result(info,download=True)
                 validate_info(info,identifier)
                 break
