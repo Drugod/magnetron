@@ -1,14 +1,23 @@
 # MAGNETRON release checklist
 
-Updated November 18, 2026. Published baseline: [0.9.4](https://github.com/Drugod/magnetron/releases/tag/v0.9.4). The authorised release has been published and its public download/update links verified.
+Updated December 14, 2026. Published baseline: [0.9.5](https://github.com/Drugod/magnetron/releases/tag/v0.9.5). The authorised release has been published and its public download/update links verified.
 
 ## Delivered baseline
 
-- Unified search/link input, local torrent-file drops, torrent v1/hybrid/v2, eD2k and individual YouTube transfers.
+- Unified search/link input, local torrent-file drops, torrent v1/hybrid/v2, eD2k and individual YouTube/Instagram transfers.
 - Direct destinations, transfer limits, explicit folder sharing, safe removal, integrated downloads and close-to-tray.
 - Spanish/English, appearance controls, source automation and optional DHT/Kad discovery.
 - Queue recovery, owned-engine crash containment, installed version display and five signed application-update channels.
 - Version 0.9.0 and 0.9.1 package, runtime, security and accessibility checks passed; prolonged recovery evidence is documented for 0.9.0. Do not infer that future builds inherit those results automatically.
+
+## 0.9.5 delivery
+
+- Completed: individual public Instagram Reels/video posts in the existing input/download list, sharing destination and Video quality settings. An owner-provided public Reel was actually downloaded/probed anonymously at the default quality bound and Best available; its link and payload remain private.
+- Completed: mixed YouTube/Instagram/magnet/eD2k paste and bounded .txt/.list import through a file icon or drop, including BOM/UTF-16 and existing local .torrent files. Video/v2 batches queue beyond eight workers; paused items remain paused. Retrying an errored video uses the current quality setting.
+- Completed: source/identity/collection validation before media download, provider/Windows-case staging isolation, no browser-cookie/account access and existing file-collision protection.
+- Completed: 31 frontend tests, seven offline video tests, real-browser mixed-import/axe checks, controlled real-worker queue tests and signed package/runtime/update checks on four platforms. Security/accessibility/native recovery checks passed. See [verification](VERIFICATION-0.9.5.md).
+- Completed: current official yt-dlp/EJS/certifi and Rust security fixes. The former picomatch advisory was withdrawn; the expired exception is removed. Full npm checks now have no exceptions.
+- Completed: 19 verified public assets and point-in-time exact Windows installer/application Defender scans with no threats reported using intelligence 1.465.81.0. Antivirus results retain their stated scope/limitations.
 
 ## 0.9.4 delivery
 
@@ -34,7 +43,6 @@ Updated November 18, 2026. Published baseline: [0.9.4](https://github.com/Drugod
 
 ## Follow-up work
 
-- Reassess/remove the temporary picomatch build-tool exception by 2026-12-02; the weekly security workflow enforces its expiry.
 
 - SourceForge profile/upload preparation follows the GitHub release.
 - End-user graphical native-update, polkit, Gatekeeper and screen-reader reports remain useful external validation.
