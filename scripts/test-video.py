@@ -138,6 +138,29 @@ class VideoSafety(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Requested format'):
                 m.validate_instagram_quality(source,probe,360)
             self.assertTrue(source.is_file())
+            # Missing remote dimensions must not prevent a lower valid variant
+            # from being tried after the complete source proves too large.
+            small=root/'small.mkv';small_raw=root/'small.yuv';small_raw.write_bytes(bytes([80])*360*640+bytes([128])*(360*640//2))
+            subprocess.run([str(ffmpeg),'-v','error','-f','rawvideo','-pixel_format','yuv420p','-video_size','360x640','-framerate','1','-i',str(small_raw),'-c:v','copy','-allow_raw_vfw','1',str(small)],check=True,capture_output=True,timeout=30)
+            stage=root/'stage';stage.mkdir();dest=root/'destination';dest.mkdir()
+            sys.path.insert(0,str(runtime/'video-packages'));import yt_dlp
+            seen=[]
+            class QualityExtractor:
+                def __init__(self,options):self.options=options
+                def __enter__(self):return self
+                def __exit__(self,*args):pass
+                def build_format_selector(self,expression):seen.append(expression);return expression
+                def extract_info(self,uri,download,process):return {'id':'IGdemo_-123','title':'Portrait'}
+                def process_ie_result(self,info,download):
+                    path=stage/'payload.mkv';shutil.copyfile(small if seen else source,path)
+                    return {**info,'filepath':str(path)}
+            request={'uri':'https://www.instagram.com/p/IGdemo_-123/','folder':str(dest.resolve()),'staging':str(stage.resolve()),'quality':360}
+            events=io.StringIO();m.STOP.clear()
+            with patch.object(m,'__file__',str(runtime/'video_worker.py')),patch.object(m,'commands',lambda:None),patch.object(m.sys,'stdin',io.StringIO(json.dumps(request)+'\n')),patch.object(yt_dlp,'YoutubeDL',QualityExtractor),patch.object(m.STOP,'wait',return_value=False),contextlib.redirect_stdout(events):m.main()
+            self.assertEqual(len(seen),1);self.assertTrue(seen[0].startswith('bestvideo[height<=360]+bestaudio'))
+            self.assertEqual(json.loads(events.getvalue().splitlines()[-1])['kind'],'completed')
+            final=next(dest.iterdir());video=next(s for s in m.probe_streams(final,probe) if s.get('codec_type')=='video')
+            self.assertEqual((video['width'],video['height']),(360,640))
         for message in ['HTTP Error 500: Internal Server Error','HTTP Error 503: Service Unavailable','Did not get any data blocks']:
             error=m.public_error('https://instagram.com/p/IGdemo_-123/',ValueError(message+' https://media.invalid/?SECRET'))
             self.assertIn('servidor',error);self.assertNotIn('privado',error);self.assertNotIn('SECRET',error)

@@ -9,6 +9,7 @@ def emit(kind,**fields):
     print(json.dumps(dict(kind=kind,**fields),ensure_ascii=True),flush=True)
 
 class IndividualVideoRequired(ValueError): pass
+class QualityUnavailable(ValueError): pass
 
 def is_instagram(identifier):
     return len(identifier)>11 and identifier.startswith('instagram--')
@@ -189,7 +190,7 @@ def validate_instagram_quality(source,probe,quality):
     width,height=int(video.get('width') or 0),int(video.get('height') or 0)
     if not width or not height:raise ValueError('Invalid video dimensions')
     if quality and min(width,height)>quality:
-        raise ValueError('Requested format is not available at the selected quality')
+        raise QualityUnavailable('Requested format is not available at the selected quality')
     return source
 
 
@@ -273,18 +274,20 @@ def main():
                             fmt['format_id']=f'ig{index:03x}-'+hashlib.sha256(fmt['url'].encode()).hexdigest()[:16]
                 info=ydl.process_ie_result(info,download=True)
                 validate_info(info,identifier)
+                source=pathlib.Path(info.get('filepath') or ydl.prepare_filename(info)).resolve(strict=True)
+                if source.parent!=stage or source.is_symlink() or source.suffix not in ('.mkv','.mp4','.webm','.3gp','.flv'):
+                    raise ValueError('Invalid video output')
+                if instagram:validate_instagram_quality(source,probe,quality)
                 break
-            except DownloadError as error:
-                if not instagram or attempt or not transient_media_error(error):raise
-                emit('progress',state='retrying',completed=0,total=0,down=0,up=0)
+            except (DownloadError,QualityUnavailable) as error:
+                if not instagram or attempt or not (isinstance(error,QualityUnavailable) or transient_media_error(error)):raise
+                emit('progress',state='checking' if isinstance(error,QualityUnavailable) else 'retrying',completed=0,total=0,down=0,up=0)
                 if STOP.wait(10):raise InterruptedError('Download stopped')
                 ydl.format_selector=ydl.build_format_selector(instagram_formats(quality,prefer_complete=False))
-        source=pathlib.Path(info.get('filepath') or ydl.prepare_filename(info)).resolve(strict=True)
     if source.parent!=stage or source.is_symlink() or source.suffix not in ('.mkv','.mp4','.webm','.3gp','.flv'):
         raise ValueError('Invalid video output')
     if STOP.is_set():raise InterruptedError('Download stopped')
     emit('progress',state='finalizing',completed=source.stat().st_size,total=source.stat().st_size,down=0,up=0)
-    if instagram:source=validate_instagram_quality(source,probe,quality)
     streams=probe_streams(source,probe)
     if not any(s.get('codec_type')=='video' for s in streams):raise ValueError('The downloaded file has no video stream')
     title=str(info.get('title') or ('Instagram' if is_instagram(identifier) else 'YouTube'))
