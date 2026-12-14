@@ -162,11 +162,9 @@ export function setupDownloads(notify: (s: string) => void) {
         }
       }
       notify(
-        translate(
-          failed
-            ? "Algunas descargas no se pudieron procesar. Revisa las seleccionadas."
-            : "Operación completada",
-        ),
+        failed
+          ? "Algunas descargas no se pudieron procesar. Revisa las seleccionadas."
+          : "Operación completada",
       );
     } finally {
       bulkBusy = false;
@@ -197,7 +195,7 @@ export function setupDownloads(notify: (s: string) => void) {
     if (!snapshot.length || bulkBusy) return;
     const title = el(
       "strong",
-      translate("¿Eliminar las descargas seleccionadas y sus archivos?"),
+      "¿Eliminar las descargas seleccionadas y sus archivos?",
     );
     const list = el("ul");
     for (const d of snapshot) {
@@ -206,22 +204,17 @@ export function setupDownloads(notify: (s: string) => void) {
       list.append(item);
     }
     const details = el("details");
-    details.append(
-      el("summary", translate("Ver descargas seleccionadas")),
-      list,
-    );
+    details.append(el("summary", "Ver descargas seleccionadas"), list);
     confirmation.replaceChildren(
       title,
       el(
         "p",
-        translate(
-          "Se eliminarán definitivamente los archivos de esta descarga y sus subcarpetas vacías. Se conservarán la carpeta de destino y los demás archivos.",
-        ),
+        "Se eliminarán definitivamente los archivos de esta descarga y sus subcarpetas vacías. Se conservarán la carpeta de destino y los demás archivos.",
       ),
       details,
     );
-    const yes = el("button", translate("Eliminar archivos"), "danger"),
-      no = el("button", translate("Conservar"), "text-button");
+    const yes = el("button", "Eliminar archivos", "danger"),
+      no = el("button", "Conservar", "text-button");
     yes.onclick = () => {
       yes.disabled = true;
       void applyBulk(
@@ -414,8 +407,7 @@ export function setupDownloads(notify: (s: string) => void) {
           r.percent.textContent = "—";
         }
         c[4].replaceChildren(el("span", labels[d.state] ?? d.state));
-        if (d.error)
-          c[4].append(el("small", translate(d.error), "download-error-detail"));
+        if (d.error) c[4].append(el("small", d.error, "download-error-detail"));
         c[4].title = d.error ?? "";
         r.row.classList.toggle("download-error", d.state === "error");
         c[5].textContent = `${bytes(d.download_speed)}/s`;

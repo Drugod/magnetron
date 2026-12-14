@@ -90,9 +90,13 @@ class VideoSafety(unittest.TestCase):
                             assert self.options['allowed_extractors']==['^Instagram$' if provider=='instagram' else '^Youtube$']
                             assert self.options['cookiefile'] is None and self.options['cookiesfrombrowser'] is None
                             assert not self.options['usenetrc'] and not self.options['plugin_dirs']
-                            return {'id':identifier,'title':'Safe / video title'}
+                            return {'id':identifier,'title':'Safe / video title','formats':[{'url':'https://media.invalid/a?token=SECRET'},{'url':'https://media.invalid/b?token=SECRET'}]}
                         def process_ie_result(self,info,download):
                             assert download and info['id']==identifier
+                            if provider=='instagram':
+                                ids=[f['format_id'] for f in info['formats']]
+                                assert len(set(ids))==2 and all(len(v)<=24 and 'SECRET' not in v for v in ids)
+                                assert len('payload.complete.'+'+'.join(ids)+'.f'+ids[0]+'.mp4.part')<110
                             if provider=='instagram' and not self.attempt:
                                 from yt_dlp.utils import DownloadError
                                 self.attempt+=1
