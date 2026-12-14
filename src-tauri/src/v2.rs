@@ -273,9 +273,14 @@ impl Downloads {
             .join("metadata")
             .join(format!("{}.torrent", id.replace(':', "-")))
     }
+    fn has_slot(&self, id: &str) -> bool {
+        let jobs = self.jobs.lock().unwrap();
+        jobs.len() < 8
+            && (!id.starts_with("instagram:") || !jobs.keys().any(|k| k.starts_with("instagram:")))
+    }
     // Call while holding control: admission, completion and user actions share one queue.
     fn start_or_queue(self: &Arc<Self>, id: &str, resume: bool) -> Result<(), String> {
-        if self.jobs.lock().unwrap().len() >= 8 {
+        if !self.has_slot(id) {
             let mut records = self.records.lock().unwrap();
             let entry = records.get_mut(id).ok_or("Descarga no encontrada")?;
             entry.row.state = "queued".into();
@@ -286,12 +291,22 @@ impl Downloads {
         self.spawn(id, resume)
     }
     fn drain_queue(self: &Arc<Self>) {
-        while self.jobs.lock().unwrap().len() < 8 {
+        loop {
+            let (count, instagram_busy) = {
+                let jobs = self.jobs.lock().unwrap();
+                (jobs.len(), jobs.keys().any(|k| k.starts_with("instagram:")))
+            };
+            if count >= 8 {
+                break;
+            }
             let next = {
                 let mut records = self.records.lock().unwrap();
                 records
                     .values_mut()
-                    .find(|e| e.row.state == "queued")
+                    .find(|e| {
+                        e.row.state == "queued"
+                            && (!e.row.id.starts_with("instagram:") || !instagram_busy)
+                    })
                     .map(|e| {
                         e.row.state = "resolving".into();
                         (e.row.id.clone(), e.queued_resume)
@@ -319,7 +334,7 @@ impl Downloads {
         })
     }
     fn spawn(self: &Arc<Self>, id: &str, resume: bool) -> Result<(), String> {
-        if self.jobs.lock().unwrap().len() >= 8 {
+        if !self.has_slot(id) {
             return Err("Máximo 8 descargas v2 simultáneas; reintenta cuando termine otra".into());
         }
         let e = self
@@ -530,6 +545,33 @@ impl Downloads {
         self.drain_queue();
         result
     }
+    fn delete_video_cache(&self, id: &str) -> Result<(), String> {
+        let parent = self.data.join("staging");
+        let stage = parent.join(crate::video::staging_key(id)?);
+        if !stage.exists() {
+            return Ok(());
+        }
+        for path in [&self.data, &parent, &stage] {
+            crate::downloads::reject_links(path)?;
+        }
+        let stage = stage.canonicalize().map_err(|e| e.to_string())?;
+        if !stage.starts_with(self.data.canonicalize().map_err(|e| e.to_string())?) {
+            return Err("Caché de vídeo fuera de la carpeta de la aplicación".into());
+        }
+        // A crash journal can refer to an owned publication partial in the
+        // destination. Preserve it for worker recovery rather than lose proof.
+        if stage.join("publish.json").exists() {
+            return Err("Reanuda esta descarga para recuperar su publicación interrumpida antes de eliminar sus archivos".into());
+        }
+        let mut files = vec![];
+        for entry in std::fs::read_dir(&stage).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if entry.file_name().to_string_lossy().starts_with("payload.") {
+                files.push(PathBuf::from(entry.file_name()));
+            }
+        }
+        crate::downloads::delete_payload(&stage, &files)
+    }
     pub fn remove(self: &Arc<Self>, id: &str, delete_files: bool) -> Result<(), String> {
         let _guard = self.control.lock().unwrap();
         if let Some(job) = self.jobs.lock().unwrap().remove(id) {
@@ -543,6 +585,9 @@ impl Downloads {
             .cloned()
             .ok_or("Descarga no encontrada")?;
         if delete_files {
+            if self.video {
+                self.delete_video_cache(id)?;
+            }
             crate::downloads::delete_payload(std::path::Path::new(&e.row.folder), &e.files)?;
         }
         self.records.lock().unwrap().remove(id);
@@ -633,6 +678,145 @@ pub fn verify(
 mod tests {
     use super::*;
     #[test]
+    fn deleting_video_files_removes_only_owned_cache_and_recorded_destination_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let data = root.join("state");
+        let folder = root.join("downloads");
+        std::fs::create_dir(&folder).unwrap();
+        let downloads = Downloads::new_video(PathBuf::new(), data.clone()).unwrap();
+        let id = "instagram:cacheDemo";
+        let stage = data
+            .join("staging")
+            .join(crate::video::staging_key(id).unwrap());
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::write(stage.join("payload.complete.part"), b"partial").unwrap();
+        std::fs::write(stage.join("keep.txt"), b"unrelated").unwrap();
+        std::fs::write(folder.join("video.mkv"), b"video").unwrap();
+        std::fs::write(folder.join("keep.txt"), b"unrelated").unwrap();
+        downloads.records.lock().unwrap().insert(
+            id.into(),
+            Entry {
+                row: Download {
+                    id: id.into(),
+                    name: "video".into(),
+                    folder: folder.to_string_lossy().into_owned(),
+                    state: "cancelled".into(),
+                    completed_bytes: 0,
+                    total_bytes: 0,
+                    download_speed: 0,
+                    upload_speed: 0,
+                    error: None,
+                    uri: "https://instagram.com/p/cacheDemo/".into(),
+                },
+                files: vec![PathBuf::from("video.mkv")],
+                quality: 1080,
+                queued_resume: false,
+            },
+        );
+        // List-only removal must retain both the destination and private cache.
+        let saved = downloads.records.lock().unwrap().get(id).unwrap().clone();
+        downloads.remove(id, false).unwrap();
+        assert!(folder.join("video.mkv").exists());
+        assert!(stage.join("payload.complete.part").exists());
+        downloads.records.lock().unwrap().insert(id.into(), saved);
+        downloads.remove(id, true).unwrap();
+        assert!(!folder.join("video.mkv").exists());
+        assert!(!stage.join("payload.complete.part").exists());
+        assert!(folder.join("keep.txt").exists());
+        assert!(stage.join("keep.txt").exists());
+        assert!(folder.is_dir());
+    }
+    #[test]
+    fn instagram_runs_one_at_a_time_without_blocking_youtube() {
+        let temp = tempfile::tempdir().unwrap();
+        let worker = temp.path().join("controlled-worker.py");
+        std::fs::write(
+            &worker,
+            r#"import json,sys,time,pathlib
+config=json.loads(sys.stdin.readline())
+while not (pathlib.Path(config['folder'])/'release').exists():time.sleep(.02)
+print(json.dumps({'kind':'completed'}),flush=True)
+"#,
+        )
+        .unwrap();
+        let downloads =
+            Downloads::new_video(crate::platform::dev_runtime(), temp.path().join("state"))
+                .unwrap();
+        *downloads.worker_override.lock().unwrap() = Some(worker);
+        for i in 0..3 {
+            downloads
+                .add_quality(
+                    format!("https://instagram.com/p/serial{i}/"),
+                    "Instagram".into(),
+                    temp.path().to_path_buf(),
+                    1080,
+                )
+                .unwrap();
+        }
+        assert_eq!(downloads.jobs.lock().unwrap().len(), 1);
+        assert_eq!(
+            downloads
+                .list()
+                .iter()
+                .filter(|r| r.state == "queued")
+                .count(),
+            2
+        );
+        for i in 0..8 {
+            downloads
+                .add_quality(
+                    format!("https://www.youtube.com/watch?v=video{i:06}"),
+                    "YouTube".into(),
+                    temp.path().to_path_buf(),
+                    1080,
+                )
+                .unwrap();
+        }
+        assert_eq!(downloads.jobs.lock().unwrap().len(), 8);
+        let paused = downloads
+            .list()
+            .into_iter()
+            .find(|r| r.id.starts_with("instagram:") && r.state == "queued")
+            .unwrap()
+            .id;
+        downloads.action(&paused, "pause").unwrap();
+        std::fs::write(temp.path().join("release"), b"go").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            assert!(
+                downloads
+                    .jobs
+                    .lock()
+                    .unwrap()
+                    .keys()
+                    .filter(|id| id.starts_with("instagram:"))
+                    .count()
+                    <= 1
+            );
+            if downloads
+                .list()
+                .iter()
+                .filter(|r| r.state == "completed")
+                .count()
+                == 10
+            {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "Queue did not drain");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            downloads
+                .list()
+                .into_iter()
+                .find(|r| r.id == paused)
+                .unwrap()
+                .state,
+            "paused"
+        );
+    }
+    #[test]
     fn mixed_video_batch_queues_and_drains_without_resuming_paused_items() {
         let temp = tempfile::tempdir().unwrap();
         let worker = temp.path().join("controlled-worker.py");
@@ -655,7 +839,7 @@ print(json.dumps({'kind':'completed'}),flush=True)
         *downloads.worker_override.lock().unwrap() = Some(worker);
         for i in 0..10 {
             let code = format!("video{i:06}");
-            let uri = if i % 2 == 0 {
+            let uri = if i != 1 {
                 format!("https://www.youtube.com/watch?v={code}")
             } else {
                 format!("https://instagram.com/reel/{code}/")

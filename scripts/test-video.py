@@ -76,12 +76,16 @@ class VideoSafety(unittest.TestCase):
                     current_dest=dest/provider;current_dest.mkdir()
                     request={'uri':uri,'folder':str(current_dest.resolve()),'staging':str(current_stage.resolve()),'quality':720}
                     class Extractor:
-                        def __init__(self,options):self.options=options
+                        def __init__(self,options):self.options=options;self.attempt=0
                         def __enter__(self):return self
                         def __exit__(self,*args):pass
+                        def build_format_selector(self,expression):return expression
                         def extract_info(self,uri,download,process):
                             assert not download and not process
-                            assert '[height<=720]' in self.options['format']
+                            if provider=='youtube':assert '[height<=720]' in self.options['format']
+                            else:assert 'best[height<=?720]/best[width<=?720]' in self.options['format'] and self.options['sleep_interval_requests']>=2
+                            assert self.options['retry_sleep_functions']['http'](n=1)==3
+                            assert self.options['retry_sleep_functions']['fragment'](n=99)==30
                             assert self.options['noplaylist'] and not self.options['remote_components']
                             assert self.options['allowed_extractors']==['^Instagram$' if provider=='instagram' else '^Youtube$']
                             assert self.options['cookiefile'] is None and self.options['cookiesfrombrowser'] is None
@@ -89,15 +93,21 @@ class VideoSafety(unittest.TestCase):
                             return {'id':identifier,'title':'Safe / video title'}
                         def process_ie_result(self,info,download):
                             assert download and info['id']==identifier
+                            if provider=='instagram' and not self.attempt:
+                                from yt_dlp.utils import DownloadError
+                                self.attempt+=1
+                                raise DownloadError('HTTP Error 500: Internal Server Error')
+                            if provider=='instagram':assert self.format_selector.startswith('bestvideo[height<=720]+bestaudio')
                             for hook in self.options['progress_hooks']:
                                 hook({'status':'downloading','info_dict':info,'downloaded_bytes':1,'total_bytes':output.stat().st_size})
                             final=current_stage/'payload.mkv';shutil.copyfile(output,final)
                             return {**info,'filepath':str(final)}
                     events=io.StringIO();m.STOP.clear()
-                    with patch.object(m,'__file__',str(runtime/'video_worker.py')),patch.object(m,'commands',lambda:None),patch.object(m.sys,'stdin',io.StringIO(json.dumps(request)+'\n')),patch.object(yt_dlp,'YoutubeDL',Extractor),contextlib.redirect_stdout(events):
+                    with patch.object(m,'__file__',str(runtime/'video_worker.py')),patch.object(m,'commands',lambda:None),patch.object(m.sys,'stdin',io.StringIO(json.dumps(request)+'\n')),patch.object(yt_dlp,'YoutubeDL',Extractor),patch.object(m.STOP,'wait',return_value=False),contextlib.redirect_stdout(events):
                         m.main()
                     messages=[json.loads(line) for line in events.getvalue().splitlines()]
                     self.assertEqual(messages[-1]['kind'],'completed')
+                    self.assertEqual(any(e.get('state')=='retrying' for e in messages),provider=='instagram')
                     metadata_events=[event for event in messages if event['kind']=='metadata']
                     self.assertEqual(metadata_events[0]['name'],'Safe / video title')
                     self.assertEqual(metadata_events[0]['files'],[])
@@ -105,6 +115,24 @@ class VideoSafety(unittest.TestCase):
                     self.assertEqual(len(list(current_dest.iterdir())),1)
                     self.assertEqual((current_dest/metadata['files'][0]).read_bytes(),output.read_bytes())
                     self.assertFalse((current_stage/'payload.mkv').exists(),'Completed videos must not retain a duplicate payload')
+    def test_instagram_quality_checks_real_portrait_dimensions_before_publication(self):
+        runtime=pathlib.Path(os.environ.get('MAGNETRON_VIDEO_RUNTIME',str(ROOT/('vendor/v2-runtime' if os.name=='nt' else 'vendor/native/v2'))))
+        suffix='.exe' if os.name=='nt' else ''
+        tools=runtime/'video-tools';ffmpeg=tools/('ffmpeg'+suffix);probe=tools/('ffprobe'+suffix)
+        with tempfile.TemporaryDirectory() as temp:
+            root=pathlib.Path(temp);raw=root/'input.yuv';raw.write_bytes(bytes([80])*720*1280+bytes([128])*(720*1280//2))
+            source=root/'payload.mkv'
+            subprocess.run([str(ffmpeg),'-v','error','-f','rawvideo','-pixel_format','yuv420p','-video_size','720x1280','-framerate','1','-i',str(raw),'-c:v','copy','-allow_raw_vfw','1',str(source)],check=True,capture_output=True,timeout=30)
+            self.assertEqual(m.validate_instagram_quality(source,probe,1080),source)
+            self.assertEqual(m.validate_instagram_quality(source,probe,720),source)
+            with self.assertRaisesRegex(ValueError,'Requested format'):
+                m.validate_instagram_quality(source,probe,360)
+            self.assertTrue(source.is_file())
+        for message in ['HTTP Error 500: Internal Server Error','HTTP Error 503: Service Unavailable','Did not get any data blocks']:
+            error=m.public_error('https://instagram.com/p/IGdemo_-123/',ValueError(message+' https://media.invalid/?SECRET'))
+            self.assertIn('servidor',error);self.assertNotIn('privado',error);self.assertNotIn('SECRET',error)
+        error=m.public_error('https://instagram.com/p/IGdemo_-123/',ValueError('HTTP Error 429: Too Many Requests'))
+        self.assertIn('limitado',error)
     def test_instagram_identity_collections_and_redacted_errors(self):
         for kind in ['reel','reels','p','tv']:
             self.assertEqual(m.canonical(f'https://instagram.com/{kind}/IGdemo_-123/?utm_source=tracking&cnvx=private'),

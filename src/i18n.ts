@@ -25,6 +25,31 @@ let appearance: Appearance = ["light", "dark"].includes(
 export const getLanguage = () => language;
 export const locale = () => (language === "en" ? "en-GB" : "es-ES");
 const pairs: Record<string, string> = {
+  "Caché de vídeo fuera de la carpeta de la aplicación":
+    "Video cache is outside the application folder",
+  "Reanuda esta descarga para recuperar su publicación interrumpida antes de eliminar sus archivos":
+    "Resume this download to recover its interrupted publication before deleting its files",
+  "Reintentando conexión": "Retrying connection",
+  "Acciones de selección": "Selection actions",
+  seleccionadas: "selected",
+  "Seleccionar todas las descargas": "Select all downloads",
+  "Reintentar / Reanudar": "Retry / Resume",
+  "Quitar del listado": "Remove from list",
+  "Eliminar archivos…": "Delete files…",
+  Deseleccionar: "Deselect",
+  "Operación completada": "Operation completed",
+  "Algunas descargas no se pudieron procesar. Revisa las seleccionadas.":
+    "Some downloads could not be processed. Review the selected items.",
+  "¿Eliminar las descargas seleccionadas y sus archivos?":
+    "Delete the selected downloads and their files?",
+  "Ver descargas seleccionadas": "View selected downloads",
+  "Instagram ha limitado temporalmente las peticiones. Espera unos minutos antes de reintentar.":
+    "Instagram has temporarily limited requests. Wait a few minutes before retrying.",
+  "El servidor de vídeo de Instagram no está respondiendo correctamente. Reintenta más tarde.":
+    "Instagram’s video server is not responding correctly. Try again later.",
+  "Se ha interrumpido la conexión con Instagram. Puedes reintentar la descarga.":
+    "The connection to Instagram was interrupted. You can retry the download.",
+
   "Pega al menos un enlace de descarga": "Paste at least one download link",
   "Importar torrents o lista de enlaces": "Import torrents or a link list",
   "Arrastra archivos .torrent o listas .txt para descargarlos":

@@ -290,3 +290,202 @@ it("imports mixed link lists and torrents with one saved destination and labels 
   expect(document.querySelector("tbody")!.textContent).toContain("En cola");
   vi.restoreAllMocks();
 });
+
+it("bulk actions respect eligible states and confirmed deletion keeps new or failed rows", async () => {
+  vi.spyOn(window, "setInterval").mockReturnValue(0);
+  document.body.innerHTML =
+    '<nav><button id="nav-search"></button></nav><div class="workspace"><main id="search-view"><form id="search-form"><textarea id="query"></textarea><button id="search-button"></button></form></main></div>';
+  api.invoke.mockClear();
+  const sample = (id: string, state: string): Download => ({
+    id,
+    state,
+    name: "File " + id,
+    folder: "C:/Downloads",
+    completed_bytes: 0,
+    total_bytes: 100,
+    download_speed: 0,
+    upload_speed: 0,
+    error: state === "error" ? "Server unavailable" : null,
+  });
+  let items = [
+    sample("error-1", "error"),
+    sample("paused-2", "paused"),
+    sample("done-3", "completed"),
+    sample("active-4", "downloading"),
+  ];
+  api.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "list_downloads") return items.map((d) => ({ ...d }));
+      if (command === "take_download_links") return [];
+      if (command === "remove_download") {
+        if (args!.id === "error-1") throw new Error("Locked file");
+        items = items.filter((d) => d.id !== args!.id);
+      }
+    },
+  );
+  const notify = vi.fn();
+  const manager = setupDownloads(notify);
+  manager.show();
+  await vi.waitFor(() =>
+    expect(document.querySelectorAll("#downloads-list tr")).toHaveLength(4),
+  );
+  const all = document.querySelector<HTMLInputElement>(
+    "#downloads-select-all",
+  )!;
+  all.click();
+  expect(document.querySelector<HTMLElement>("#downloads-bulk")!.hidden).toBe(
+    false,
+  );
+  document.querySelector<HTMLButtonElement>("#downloads-bulk-resume")!.click();
+  await vi.waitFor(() =>
+    expect(
+      api.invoke.mock.calls.filter(([c]) => c === "download_action"),
+    ).toHaveLength(2),
+  );
+  expect(api.invoke).toHaveBeenCalledWith("download_action", {
+    id: "error-1",
+    action: "resume",
+  });
+  expect(api.invoke).toHaveBeenCalledWith("download_action", {
+    id: "paused-2",
+    action: "resume",
+  });
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector<HTMLButtonElement>("#downloads-bulk-pause")!
+        .disabled,
+    ).toBe(false),
+  );
+  document.querySelector<HTMLButtonElement>("#downloads-bulk-pause")!.click();
+  await vi.waitFor(() =>
+    expect(api.invoke).toHaveBeenCalledWith("download_action", {
+      id: "active-4",
+      action: "pause",
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector<HTMLButtonElement>("#downloads-bulk-cancel")!
+        .disabled,
+    ).toBe(false),
+  );
+  document.querySelector<HTMLButtonElement>("#downloads-bulk-cancel")!.click();
+  await vi.waitFor(() =>
+    expect(
+      api.invoke.mock.calls.filter(
+        ([c, a]) => c === "download_action" && a?.action === "cancel",
+      ),
+    ).toHaveLength(3),
+  );
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector<HTMLButtonElement>("#downloads-bulk-delete")!
+        .disabled,
+    ).toBe(false),
+  );
+  document.querySelector<HTMLButtonElement>("#downloads-bulk-delete")!.click();
+  const confirmation = document.querySelector<HTMLElement>(
+    ".download-delete-confirmation",
+  )!;
+  expect(confirmation.hidden).toBe(false);
+  expect(
+    api.invoke.mock.calls.filter(([c]) => c === "remove_download"),
+  ).toHaveLength(0);
+  Array.from(confirmation.querySelectorAll("button"))
+    .find((b) => b.textContent === "Conservar")!
+    .click();
+  expect(confirmation.hidden).toBe(true);
+  document.querySelector<HTMLButtonElement>("#downloads-bulk-delete")!.click();
+  items.push(sample("new-5", "completed"));
+  manager.show();
+  await vi.waitFor(() =>
+    expect(document.querySelectorAll("#downloads-list tr")).toHaveLength(5),
+  );
+  Array.from(confirmation.querySelectorAll("button"))
+    .find((b) => b.textContent === "Eliminar archivos")!
+    .click();
+  await vi.waitFor(() =>
+    expect(
+      api.invoke.mock.calls.filter(([c]) => c === "remove_download"),
+    ).toHaveLength(4),
+  );
+  for (const id of ["error-1", "paused-2", "done-3", "active-4"])
+    expect(api.invoke).toHaveBeenCalledWith("remove_download", {
+      id,
+      deleteFiles: true,
+    });
+  expect(api.invoke).not.toHaveBeenCalledWith("remove_download", {
+    id: "new-5",
+    deleteFiles: true,
+  });
+  await vi.waitFor(() =>
+    expect(document.querySelectorAll("#downloads-list tr")).toHaveLength(2),
+  );
+  expect(document.querySelector("#downloads-selected-count")!.textContent).toBe(
+    "1",
+  );
+  expect(notify).toHaveBeenCalledWith(
+    "Algunas descargas no se pudieron procesar. Revisa las seleccionadas.",
+  );
+  document.querySelector<HTMLButtonElement>("#downloads-bulk-clear")!.click();
+  expect(document.querySelector<HTMLElement>("#downloads-bulk")!.hidden).toBe(
+    true,
+  );
+  vi.restoreAllMocks();
+});
+
+it("bulk list removal preserves files and applies only to checked rows", async () => {
+  vi.spyOn(window, "setInterval").mockReturnValue(0);
+  document.body.innerHTML =
+    '<nav><button id="nav-search"></button></nav><div class="workspace"><main id="search-view"><form id="search-form"><textarea id="query"></textarea><button id="search-button"></button></form></main></div>';
+  api.invoke.mockClear();
+  let items: Download[] = ["first", "second"].map((id) => ({
+    id,
+    name: id,
+    folder: "C:/Downloads",
+    state: "completed",
+    completed_bytes: 1,
+    total_bytes: 1,
+    download_speed: 0,
+    upload_speed: 0,
+    error: null,
+  }));
+  api.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "list_downloads") return items;
+      if (command === "take_download_links") return [];
+      if (command === "remove_download")
+        items = items.filter((d) => d.id !== args!.id);
+    },
+  );
+  const manager = setupDownloads(vi.fn());
+  manager.show();
+  await vi.waitFor(() =>
+    expect(document.querySelectorAll("#downloads-list tr")).toHaveLength(2),
+  );
+  document
+    .querySelector<HTMLInputElement>('#downloads-list input[type="checkbox"]')!
+    .click();
+  expect(
+    document.querySelector<HTMLInputElement>("#downloads-select-all")!
+      .indeterminate,
+  ).toBe(true);
+  document.querySelector<HTMLButtonElement>("#downloads-bulk-remove")!.click();
+  await vi.waitFor(() =>
+    expect(api.invoke).toHaveBeenCalledWith("remove_download", {
+      id: "first",
+      deleteFiles: false,
+    }),
+  );
+  expect(api.invoke).not.toHaveBeenCalledWith("remove_download", {
+    id: "second",
+    deleteFiles: false,
+  });
+  await vi.waitFor(() =>
+    expect(document.querySelectorAll("#downloads-list tr")).toHaveLength(1),
+  );
+  expect(document.querySelector("#downloads-list")!.textContent).toContain(
+    "second",
+  );
+  vi.restoreAllMocks();
+});

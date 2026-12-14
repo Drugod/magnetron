@@ -40,11 +40,23 @@ def public_error(uri,error):
     except (ValueError,TypeError):provider='Vídeo'
     if 'requested format is not available' in str(error).lower():
         return 'No hay una versión disponible con la calidad elegida. Elige una calidad superior o Mejor disponible.'
+    detail=str(error).lower()
     if provider=='Instagram':
+        if '429' in detail or 'rate-limit' in detail or 'too many requests' in detail:
+            return 'Instagram ha limitado temporalmente las peticiones. Espera unos minutos antes de reintentar.'
+        if any(code in detail for code in ('http error 500','http error 502','http error 503','http error 504','did not get any data blocks')):
+            return 'El servidor de vídeo de Instagram no está respondiendo correctamente. Reintenta más tarde.'
+        if 'timed out' in detail or 'timeout' in detail or 'connection reset' in detail:
+            return 'Se ha interrumpido la conexión con Instagram. Puedes reintentar la descarga.'
         if isinstance(error,IndividualVideoRequired):
             return 'Instagram: pega un enlace a un vídeo individual; las publicaciones con varios elementos no se descargan.'
         return 'Instagram: no se pudo descargar. El contenido puede ser privado, no contener vídeo o requerir inicio de sesión.'
     return provider+': no se pudo completar la descarga. Comprueba la conexión e intenta reanudar.'
+
+def transient_media_error(error):
+    detail=str(error).lower()
+    return any(value in detail for value in ('http error 500','http error 502','http error 503','http error 504','did not get any data blocks','connection reset','timed out','timeout'))
+
 
 def limited(_self,start,now,count):
     # One aggregate limiter, including separate audio/video and fragments.
@@ -154,6 +166,29 @@ def publish(source,destination,identifier,journal=None):
         if temp is not None:temp.unlink(missing_ok=True)
         if journal is not None:journal.unlink(missing_ok=True)
 
+def instagram_formats(quality,prefer_complete=True):
+    direct=f'best[height<=?{quality}]/best[width<=?{quality}]' if quality else 'best'
+    separate=(f'bestvideo[height<={quality}]+bestaudio/bestvideo[width<={quality}]+bestaudio/bestvideo[height<={quality}]/bestvideo[width<={quality}]'
+              if quality else 'bestvideo+bestaudio/bestvideo')
+    return direct+'/'+separate if prefer_complete else separate+'/'+direct
+
+
+def probe_streams(source,probe):
+    result=subprocess.run([str(probe),'-v','error','-show_entries','stream=codec_type,width,height','-of','json',str(source)],capture_output=True,timeout=30,check=True)
+    return json.loads(result.stdout)['streams']
+
+
+def validate_instagram_quality(source,probe,quality):
+    """Validate real dimensions: portrait 1080p is 1080x1920, not height 1080."""
+    video=next((s for s in probe_streams(source,probe) if s.get('codec_type')=='video'),None)
+    if not video:raise ValueError('The downloaded file has no video stream')
+    width,height=int(video.get('width') or 0),int(video.get('height') or 0)
+    if not width or not height:raise ValueError('Invalid video dimensions')
+    if quality and min(width,height)>quality:
+        raise ValueError('Requested format is not available at the selected quality')
+    return source
+
+
 def main():
     global RATE,REQUEST_URI
     request=json.loads(sys.stdin.readline(65537))
@@ -178,6 +213,7 @@ def main():
     # -I ignores user paths/configuration; import only our pinned local wheels.
     sys.path.insert(0,str(runtime/'video-packages'))
     from yt_dlp import YoutubeDL
+    from yt_dlp.utils import DownloadError
     from yt_dlp.downloader.common import FileDownloader
     FileDownloader.slow_down=limited
     RATE=max(0,int(request.get('down',0)))*1024
@@ -196,36 +232,56 @@ def main():
         if now-last[0]<.4 and data.get('status')!='finished':return
         last[0]=now
         emit('progress',state='downloading',completed=int(data.get('downloaded_bytes') or 0),total=int(data.get('total_bytes') or data.get('total_bytes_estimate') or 0),down=int(data.get('speed') or 0),up=0)
+    instagram=is_instagram(identifier)
     height='' if quality==0 else f'[height<={quality}]'
     options={
-      'format':f'bestvideo{height}+bestaudio/best{height}/bestvideo{height}',
+      # Instagram's complete MP4 variants often omit dimensions. Applying
+      # a height filter excludes them and forces less reliable CDN variants.
+      # Check actual dimensions before publishing, without exceeding the chosen bound.
+      'format':instagram_formats(quality) if instagram else f'bestvideo{height}+bestaudio/best{height}/bestvideo{height}',
       'allowed_extractors':['^Instagram$' if is_instagram(identifier) else '^Youtube$'],
       'cookiefile':None,'cookiesfrombrowser':None,'usenetrc':False,'plugin_dirs':[],'enable_file_urls':False,
-      'outtmpl':str(stage/'payload.%(ext)s'), 'noplaylist':True,
+      'outtmpl':str(stage/('payload.complete.%(format_id)s.%(ext)s' if instagram else 'payload.%(ext)s')), 'noplaylist':True,
       'quiet':True,'no_warnings':True,'logger':Logger(),
       'progress_hooks':[progress], 'continuedl':True,'overwrites':False,
       'ffmpeg_location':str(tools), 'merge_output_format':'mkv',
       'js_runtimes':{'node':{'path':str(node)}}, 'remote_components':set(),
       'cachedir':False,'socket_timeout':20,'retries':3,'fragment_retries':3,
+      'sleep_interval_requests':2 if instagram else 0,
+      'retry_sleep_functions':{'http':lambda n:min(30,3*n),'fragment':lambda n:min(30,3*n)},
       'concurrent_fragment_downloads':1,'restrictfilenames':True,
       'allow_unplayable_formats':False,'hls_prefer_native':True,
       'match_filter':lambda info,**_: 'Live streams are not supported' if info.get('is_live') else None,
     }
     with YoutubeDL(options) as ydl:
-        # Inspect the original extraction before any media download: never
-        # expand a carousel/profile into the single transfer's payload path.
-        info=ydl.extract_info(uri,download=False,process=False)
-        validate_info(info,identifier)
-        if STOP.is_set():raise InterruptedError('Download stopped')
-        info=ydl.process_ie_result(info,download=True)
-        validate_info(info,identifier)
+        for attempt in range(2 if instagram else 1):
+            # Inspect metadata before downloading, and refresh expiring media
+            # links once after a transient CDN failure. No login/rate-limit retry.
+            try:
+                info=ydl.extract_info(uri,download=False,process=False)
+                validate_info(info,identifier)
+                if STOP.is_set():raise InterruptedError('Download stopped')
+                if instagram:
+                    for index,fmt in enumerate(info.get('formats',[])):
+                        if isinstance(fmt.get('url'),str):
+                            # A refreshed/changed variant must never append to
+                            # another format's old partial file.
+                            fmt['format_id']=str(fmt.get('format_id') or f'ig-{index:04}')+'-'+hashlib.sha256(fmt['url'].encode()).hexdigest()
+                info=ydl.process_ie_result(info,download=True)
+                validate_info(info,identifier)
+                break
+            except DownloadError as error:
+                if not instagram or attempt or not transient_media_error(error):raise
+                emit('progress',state='retrying',completed=0,total=0,down=0,up=0)
+                if STOP.wait(10):raise InterruptedError('Download stopped')
+                ydl.format_selector=ydl.build_format_selector(instagram_formats(quality,prefer_complete=False))
         source=pathlib.Path(info.get('filepath') or ydl.prepare_filename(info)).resolve(strict=True)
     if source.parent!=stage or source.is_symlink() or source.suffix not in ('.mkv','.mp4','.webm','.3gp','.flv'):
         raise ValueError('Invalid video output')
     if STOP.is_set():raise InterruptedError('Download stopped')
     emit('progress',state='finalizing',completed=source.stat().st_size,total=source.stat().st_size,down=0,up=0)
-    result=subprocess.run([str(probe),'-v','error','-show_entries','stream=codec_type','-of','json',str(source)],capture_output=True,timeout=30,check=True)
-    streams=json.loads(result.stdout)['streams']
+    if instagram:source=validate_instagram_quality(source,probe,quality)
+    streams=probe_streams(source,probe)
     if not any(s.get('codec_type')=='video' for s in streams):raise ValueError('The downloaded file has no video stream')
     title=str(info.get('title') or ('Instagram' if is_instagram(identifier) else 'YouTube'))
     title=''.join(c for c in title if unicodedata.category(c) not in ('Cc','Cf','Cs'))
