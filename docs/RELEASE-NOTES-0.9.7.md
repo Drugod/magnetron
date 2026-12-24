@@ -15,3 +15,5 @@ Engine errors now distinguish actual insufficient-space status from general writ
 Regression coverage uses generated small files and controlled local engines, not a user film or a new public-media download: bounded internal names, unchanged final filenames, complete-file integrity, legacy queue rename across restart and a real long-display-name eD2k transfer whose completed file can be opened exclusively and deleted.
 
 Windows is primary. Linux/macOS remain experimental; all five signed application-update channels are retained. Publisher certification is separate from update signatures. See the release verification and antivirus reports for exact checks and their limitations.
+
+The development toolchain includes official fixes in Vite7.3.8 ([GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)) and parse58.1.1 ([GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84)). Dependency checks remain enforced without a new exception.
