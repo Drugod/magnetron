@@ -25,6 +25,17 @@ let appearance: Appearance = ["light", "dark"].includes(
 export const getLanguage = () => language;
 export const locale = () => (language === "en" ? "en-GB" : "es-ES");
 const pairs: Record<string, string> = {
+  "No hay espacio suficiente para completar la descarga eD2k. Libera espacio y pulsa Reintentar":
+    "There is not enough space to complete the eD2k download. Free some space and select Retry",
+  "El motor eD2k no pudo guardar el archivo por la longitud de su nombre. Pulsa Reintentar":
+    "The eD2k engine could not save the file because its name is too long. Select Retry",
+  "El motor eD2k no pudo guardar el archivo. Revisa la carpeta de descarga y pulsa Reintentar":
+    "The eD2k engine could not save the file. Check the download folder and select Retry",
+  "El tamaño de la descarga eD2k no coincide con el registro":
+    "The eD2k download size does not match its record",
+  "El motor eD2k no confirmó el nombre temporal seguro":
+    "The eD2k engine did not confirm the safe temporary filename",
+
   "Ya existe un archivo diferente con este nombre. Se ha conservado sin modificarlo.":
     "A different file with this name already exists. It has been preserved unchanged.",
   "No se pudo guardar el vídeo. Comprueba el espacio libre y los permisos de la carpeta de descarga.":

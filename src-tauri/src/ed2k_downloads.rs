@@ -106,6 +106,34 @@ fn filename(name: &str) -> String {
         s.into()
     }
 }
+// aMule still completes files through legacy Windows APIs. Never pass a
+// display title into its private incoming path; Rust publishes the real name.
+fn engine_filename(hash: &str) -> Result<String, String> {
+    if hash.len() != 32 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Hash eD2k inválido".into());
+    }
+    Ok(format!("{}.bin", hash.to_ascii_lowercase()))
+}
+fn engine_link(hash: &str, size: u64) -> Result<String, String> {
+    crate::ed2k::validate_link(&crate::ed2k::link(&engine_filename(hash)?, size, hash))
+}
+fn download_error(status: u64, root: &Path, engine_name: &str) -> String {
+    if status == 5 {
+        return "No hay espacio suficiente para completar la descarga eD2k. Libera espacio y pulsa Reintentar".into();
+    }
+    #[cfg(windows)]
+    if ini_path(&root.join("incoming").join(engine_name))
+        .encode_utf16()
+        .count()
+        >= 260
+    {
+        return "El motor eD2k no pudo guardar el archivo por la longitud de su nombre. Pulsa Reintentar".into();
+    }
+    #[cfg(not(windows))]
+    let _ = (root, engine_name);
+    "El motor eD2k no pudo guardar el archivo. Revisa la carpeta de descarga y pulsa Reintentar"
+        .into()
+}
 fn ini_path(path: &Path) -> String {
     let raw = path.to_string_lossy();
     let plain = if let Some(p) = raw.strip_prefix("\\\\?\\UNC\\") {
@@ -575,7 +603,7 @@ impl Downloads {
         }
         self.start().await?;
         // Do not trust search filenames as paths, nor accept source/server commands.
-        let safe_uri = crate::ed2k::link(&format!("{hash}-{}", filename(&name)), size, &hash);
+        let safe_uri = engine_link(&hash, size)?;
         {
             let mut running = self.running.lock().await;
             let client = &mut running.as_mut().unwrap().client;
@@ -661,21 +689,54 @@ impl Downloads {
         }
         self.start().await?;
         let hash = id.split(':').nth(1).ok_or("Hash inválido")?;
+        let mut resumed_uri = None;
         {
             let mut running = self.running.lock().await;
             let c = &mut running.as_mut().unwrap().client;
             if action == "resume" {
+                let short_name = engine_filename(hash)?;
+                let safe = engine_link(hash, old.total_bytes)?;
                 let (_, queue) = c.request(0x0d, vec![]).await?;
                 let present = queue
                     .iter()
                     .filter(|row| row.id == 0x300)
-                    .any(|row| row.get(0x31e).is_some_and(|h| hex::encode(&h.data) == hash));
-                if !present {
+                    .find(|row| row.get(0x31e).is_some_and(|h| hex::encode(&h.data) == hash));
+                if let Some(row) = present {
+                    if row.value(0x303) != old.total_bytes {
+                        return Err(
+                            "El tamaño de la descarga eD2k no coincide con el registro".into()
+                        );
+                    }
+                    if row.get(0x301).map(Tag::text).as_deref() != Some(short_name.as_str()) {
+                        // Upgrade old .part.met entries in the engine itself,
+                        // preserving all received bytes and the display title.
+                        c.request(
+                            0x25,
+                            vec![
+                                Tag::hash(0x400, hex::decode(hash).unwrap()),
+                                Tag::string(0x301, &short_name),
+                            ],
+                        )
+                        .await?;
+                        let (_, refreshed) = c.request(0x0d, vec![]).await?;
+                        if !refreshed.iter().any(|r| {
+                            r.id == 0x300
+                                && r.get(0x31e).is_some_and(|h| hex::encode(&h.data) == hash)
+                                && r.get(0x301).map(Tag::text).as_deref()
+                                    == Some(short_name.as_str())
+                                && r.value(0x303) == old.total_bytes
+                        }) {
+                            return Err(
+                                "El motor eD2k no confirmó el nombre temporal seguro".into()
+                            );
+                        }
+                    }
+                } else {
                     // A crash can precede aMule's own .part.met checkpoint.
-                    // Recreate only the explicitly resumed, previously validated link.
-                    let safe = crate::ed2k::validate_link(&old.uri)?;
+                    // Recreate only this resumed identity with its short name.
                     c.request(9, vec![Tag::string(0, &safe)]).await?;
                 }
+                resumed_uri = Some(safe);
             }
             c.request(
                 match action {
@@ -694,6 +755,9 @@ impl Downloads {
             }
         }
         if let Some(r) = self.store.lock().unwrap().records.get_mut(id) {
+            if let Some(uri) = resumed_uri {
+                r.uri = uri;
+            }
             r.state = match action {
                 "resume" => "waiting",
                 "pause" => "paused",
@@ -737,6 +801,10 @@ impl Downloads {
             let size = row.value(0x303);
             let id = format!("ed2k:{hash}:{size}");
             let mut store = self.store.lock().unwrap();
+            let root = store
+                .root
+                .clone()
+                .ok_or("No hay carpeta de descargas eD2k")?;
             let Some(r) = store.records.get_mut(&id) else {
                 continue;
             };
@@ -766,10 +834,11 @@ impl Downloads {
                 }
                 .into();
                 if r.state == "error" {
-                    r.error = Some(
-                        "El motor no puede continuar; comprueba el espacio disponible y reanuda"
-                            .into(),
-                    )
+                    r.error = Some(download_error(
+                        row.value(0x308),
+                        &root,
+                        &row.get(0x301).map(Tag::text).unwrap_or_default(),
+                    ))
                 }
             }
         }
@@ -798,6 +867,7 @@ impl Downloads {
             }
             let hash = record.id.split(':').nth(1).ok_or("Hash eD2k inválido")?;
             for name in [
+                engine_filename(hash)?,
                 format!("{hash}-{}", filename(&record.name)),
                 record.name.clone(),
             ] {
@@ -1319,6 +1389,57 @@ mod tests {
         assert_eq!(filename("../CON.txt"), "_CON.txt");
         assert!(filename("CON.txt").starts_with("archivo_"));
     }
+    #[test]
+    fn long_display_names_use_bounded_engine_paths_and_preserve_final_names() {
+        let root = sandbox();
+        let incoming = safe_dir(&root.join("incoming")).unwrap();
+        let output = safe_dir(&root.join("output")).unwrap();
+        let display = format!("{}.mkv", "Synthetic long title and credits ".repeat(4));
+        let display = filename(&display);
+        let payload = b"Synthetic long-filename completion fixture";
+        let hash = hex::encode(md4::Md4::digest(payload));
+        let internal = engine_filename(&hash).unwrap();
+        assert_eq!(internal.len(), 36);
+        assert!(internal.is_ascii());
+        assert_eq!(engine_filename(&hash.to_uppercase()).unwrap(), internal);
+        for invalid in ["../evil".to_string(), "z".repeat(32), "a".repeat(31)] {
+            assert!(engine_filename(&invalid).is_err());
+        }
+        let uri = engine_link(&hash, payload.len() as u64).unwrap();
+        assert_eq!(uri.split('|').nth(2).unwrap(), internal);
+        let source = incoming.join(&internal);
+        let target = output.join(&display);
+        std::fs::write(&source, payload).unwrap();
+        finalize(&root, &source, &target, payload.len() as u64, &hash).unwrap();
+        assert_eq!(target.file_name().unwrap(), display.as_str());
+        assert_eq!(std::fs::read(&target).unwrap(), payload);
+        assert!(!source.exists());
+        assert!(download_error(5, &root, &internal).contains("espacio"));
+        assert!(!download_error(4, &root, &internal).contains("espacio"));
+        #[cfg(windows)]
+        {
+            let profile = Path::new(
+                r"C:\Users\Example\AppData\Local\local.magnetforge.desktop\ed2k-downloads\search-workspace",
+            );
+            let legacy = format!(
+                "{hash}-{}",
+                filename(&format!("{}.mkv", "Long display credits ".repeat(8)))
+            );
+            assert!(
+                ini_path(&profile.join("incoming").join(&legacy))
+                    .encode_utf16()
+                    .count()
+                    >= 260
+            );
+            assert!(
+                ini_path(&profile.join("incoming").join(&internal))
+                    .encode_utf16()
+                    .count()
+                    < 240
+            );
+            assert!(download_error(4, profile, &legacy).contains("longitud"));
+        }
+    }
     #[tokio::test]
     async fn bundled_engine_add_pause_stop_resume_restart() {
         let _lock = ENGINE_TEST.lock().await;
@@ -1352,6 +1473,37 @@ mod tests {
             let _operation = engine.control.lock().await;
             let mut slot = engine.running.lock().await;
             let running = slot.as_mut().unwrap();
+            let hash = "a".repeat(32);
+            let legacy = format!(
+                "{hash}-{}",
+                filename(&format!(
+                    "{}.bin",
+                    "Legacy long title and credits ".repeat(6)
+                ))
+            );
+            running
+                .client
+                .request(
+                    0x25,
+                    vec![
+                        Tag::hash(0x400, hex::decode(&hash).unwrap()),
+                        Tag::string(0x301, &legacy),
+                    ],
+                )
+                .await
+                .unwrap();
+            let (_, rows) = running.client.request(0x0d, vec![]).await.unwrap();
+            assert!(rows.iter().any(|r| r.id == 0x300
+                && r.get(0x301).map(Tag::text).as_deref() == Some(legacy.as_str())));
+            engine
+                .store
+                .lock()
+                .unwrap()
+                .records
+                .get_mut(&id)
+                .unwrap()
+                .uri = crate::ed2k::link(&legacy, 12345, &hash);
+            engine.save().unwrap();
             let pid = running.child.id();
             running.child.kill().unwrap();
             running.child.wait().unwrap();
@@ -1364,6 +1516,32 @@ mod tests {
                 engine.running.lock().await.as_ref().unwrap().child.id(),
                 previous
             );
+        }
+        {
+            let _operation = engine.control.lock().await;
+            let mut slot = engine.running.lock().await;
+            let (_, rows) = slot
+                .as_mut()
+                .unwrap()
+                .client
+                .request(0x0d, vec![])
+                .await
+                .unwrap();
+            let short = engine_filename(&"a".repeat(32)).unwrap();
+            assert!(rows
+                .iter()
+                .any(|r| r.id == 0x300
+                    && r.get(0x301).map(Tag::text).as_deref() == Some(short.as_str())));
+            let record = engine
+                .store
+                .lock()
+                .unwrap()
+                .records
+                .get(&id)
+                .unwrap()
+                .clone();
+            assert_eq!(record.name, "test.bin");
+            assert_eq!(record.uri, engine_link(&"a".repeat(32), 12345).unwrap());
         }
         engine.update().await.unwrap();
         engine.shutdown().await;
@@ -1505,8 +1683,9 @@ mod tests {
             .await
             .map_err(|_| "Controlled seed did not connect")??;
             let uri = crate::ed2k::link("MAGNETRON-test.bin", payload.len() as u64, &hash);
+            let display_name = format!("{}.bin", "Synthetic long display credits ".repeat(4));
             let id = client
-                .add(uri.clone(), "MAGNETRON-test.bin".into(), root.clone())
+                .add(uri.clone(), display_name.clone(), root.clone())
                 .await?;
             assert_eq!(client.folder(&id)?, root.canonicalize().unwrap());
             assert!(!root.join("MAGNETRON").exists());
@@ -1519,11 +1698,8 @@ mod tests {
                     }
                     let row = client.list().into_iter().find(|r| r.id == id).unwrap();
                     if row.state == "completed" {
-                        let file = PathBuf::from(row.folder).join("MAGNETRON-test.bin");
-                        assert_eq!(
-                            file,
-                            root.canonicalize().unwrap().join("MAGNETRON-test.bin")
-                        );
+                        let file = PathBuf::from(row.folder).join(&display_name);
+                        assert_eq!(file, root.canonicalize().unwrap().join(&display_name));
                         assert_eq!(std::fs::read(&file).unwrap(), payload);
                         #[cfg(windows)]
                         {
