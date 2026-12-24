@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.7
+
+- Complete eD2k transfers under a short, identity-based internal filename so long display titles do not exceed aMule’s Windows path limit at 100 percent.
+- Migrate existing engine queue names when Retry/Resume is requested, keeping the download identity, received parts and final display filename. Continue recognizing legacy completed incoming filenames.
+- Distinguish insufficient space from file/path write errors instead of reporting every engine failure as a space problem.
+- Add synthetic long-name finalization, real-engine legacy rename/restart and controlled long-name transfer coverage.
+- Update Vite to 7.3.8 and parse5 to 8.1.1 to resolve the current development-dependency security advisories without audit exceptions.
+- Update serde_bencode to 0.2.5 for RUSTSEC-2026-0715.
+
 ## 0.9.6
 
 - Select downloads individually or all at once and retry/resume, pause, cancel, remove list entries or confirm deletion of their files. Batch operations keep unselected/new downloads and unrelated destination files.
