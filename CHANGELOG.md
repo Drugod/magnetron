@@ -7,6 +7,7 @@
 - Distinguish insufficient space from file/path write errors instead of reporting every engine failure as a space problem.
 - Add synthetic long-name finalization, real-engine legacy rename/restart and controlled long-name transfer coverage.
 - Update Vite to 7.3.8 and parse5 to 8.1.1 to resolve the current development-dependency security advisories without audit exceptions.
+- Update serde_bencode to 0.2.5 for RUSTSEC-2026-0715.
 
 ## 0.9.6
 
