@@ -1,6 +1,6 @@
 # MAGNETRON release checklist
 
-Updated December 14, 2026. Published baseline: [0.9.6](https://github.com/Drugod/magnetron/releases/tag/v0.9.6). The authorised release has been published and its public download/update links verified.
+Updated December 25, 2026. Published baseline: [0.9.7](https://github.com/Drugod/magnetron/releases/tag/v0.9.7). The authorised release has been published and its public download/update links verified.
 
 ## Delivered baseline
 
@@ -9,6 +9,15 @@ Updated December 14, 2026. Published baseline: [0.9.6](https://github.com/Drugod
 - Spanish/English, appearance controls, source automation and optional DHT/Kad discovery.
 - Queue recovery, owned-engine crash containment, installed version display and five signed application-update channels.
 - Version 0.9.0 and 0.9.1 package, runtime, security and accessibility checks passed; prolonged recovery evidence is documented for 0.9.0. Do not infer that future builds inherit those results automatically.
+
+## 0.9.7 delivery
+
+- Completed: fixed-length private eD2k engine filenames keep display titles out of legacy Windows completion paths. The final display name and chosen destination are retained.
+- Completed: Retry/Resume migrates matching legacy queue names through the pinned engine control protocol, verifies returned identity/name/size and normalizes saved links. Received parts remain available; deleted data is not recovered. Short and legacy completed incoming names remain recognized.
+- Completed: separate actual insufficient-space status from general write/path errors in both supported languages.
+- Completed: synthetic bounded-path/finalization regressions, real-engine legacy rename across restart and a controlled local long-display-name eD2k transfer with integrity, unlock and deletion checks. No user film was downloaded or published for testing. 33 frontend tests, eight offline video tests and current distribution/runtime/update/security/accessibility gates passed. See [verification](VERIFICATION-0.9.7.md).
+- Completed: official Vite 7.3.8 and parse5 8.1.1 development-dependency fixes and serde_bencode 0.2.5 for RUSTSEC-2026-0715; no new audit exception.
+- Completed: 19 verified public assets and point-in-time exact Windows installer/application Defender scans reporting no threats with intelligence 1.467.152.0; scope and limitations are attached.
 
 ## 0.9.6 delivery
 
